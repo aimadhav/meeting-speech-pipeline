@@ -1,6 +1,7 @@
 {
-  "cssTheme": "Claude Code Orange",
+  "cssTheme": "Claude Paper",
   "textFontFamily": "DejaVu Serif",
   "monospaceFontFamily": "DejaVu Serif",
-  "baseFontSizeAction": true
+  "baseFontSizeAction": true,
+  "baseFontSize": 16
 }

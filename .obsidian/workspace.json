@@ -11,10 +11,14 @@
             "id": "90e665a868dc82f3",
             "type": "leaf",
             "state": {
-              "type": "empty",
-              "state": {},
+              "type": "markdown",
+              "state": {
+                "file": "Documentation/DSP_Multi_Speaker_Separation.md",
+                "mode": "source",
+                "source": false
+              },
               "icon": "lucide-file",
-              "title": "New tab"
+              "title": "DSP_Multi_Speaker_Separation"
             }
           }
         ]
@@ -192,8 +196,11 @@
       "obsidian-git:Open Git source control": false
     }
   },
-  "active": "876ddf2f21738926",
+  "active": "90e665a868dc82f3",
   "lastOpenFiles": [
+    "Documentation/Initial plan.md",
+    "Documentation/DSP_Multi_Speaker_Separation.md",
+    "Documentation/Untitled.canvas",
     "Documentation/Databses/Transcript_Speakers.md",
     "Documentation/Databses/Transcript.md",
     "Documentation/Databses/Speakers.md",
@@ -202,8 +209,6 @@
     "Documentation/Databses/Analysis_Transcripts.md",
     "Documentation/Databses/Analysis.md",
     "Documentation/Databses",
-    "Documentation/Untitled.canvas",
-    "Documentation/Initial plan.md",
     "Documentation/Databse/Transcript_Speakers.md",
     "Documentation/Databse/Transcript.md",
     "Documentation/Databse/Speakers.md",
@@ -227,7 +232,6 @@
     "SEM5/AudioFile",
     "SEM5",
     "Minor/AudioFile/Databse/Transcript_Speakers.md",
-    "Minor/AudioFile/Databse/Transcript.md",
     "Minor/AudioFile/Untitled.canvas",
     "Minor/AudioFile/Databse",
     "Minor/AudioFile",
