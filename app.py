@@ -1,0 +1,410 @@
+#!/usr/bin/env python3
+"""Audio File Platform - Interactive Web Application Server.
+
+Runs a lightweight REST API & web dashboard for browsing conversations,
+uploading/ingesting recordings, viewing live verified transcripts,
+exploring extracted action items & decisions, and asking AI questions with citations.
+"""
+
+import json
+import os
+import sys
+import urllib.parse
+from datetime import UTC, datetime
+from http.server import HTTPServer, SimpleHTTPRequestHandler
+from pathlib import Path
+
+# Add src to sys.path
+sys.path.insert(0, str(Path(__file__).parent / "src"))
+
+try:
+    from dotenv import load_dotenv
+    load_dotenv()
+except ImportError:
+    pass
+
+import base64
+import urllib.request
+
+from ai_layer.audio_ingestion.audio_segmenter import AudioSegmenter
+from ai_layer.audio_ingestion.sample_generator import (
+    generate_real_speech_wav,
+    generate_synthetic_acoustic_wav,
+)
+from ai_layer.common.config_loader import load_config
+from ai_layer.common.provider_factory import create_stt_provider
+from ai_layer.models.base_models import SessionMetadata, TimeRange
+from ai_layer.models.speaker_models import SpeakerProfile
+from ai_layer.models.transcription_models import AudioClip
+from ai_layer.pipeline_orchestrator import AILayerOrchestrator
+from ai_layer.storage.factory import create_repository
+
+CONFIG_PATH = "configs/ai_layer_config.yaml"
+WORKSPACE_ID = "ws_engineering"
+
+
+class AudioFileAppHandler(SimpleHTTPRequestHandler):
+    def do_GET(self) -> None:
+        url = urllib.parse.urlparse(self.path)
+        path = url.path
+
+        if path in {"/", "/index.html"}:
+            return self._serve_file(Path("web/index.html"), "text/html")
+        if path.startswith("/web/"):
+            rel_path = path.lstrip("/web/")
+            target = Path("web") / rel_path
+            if target.exists() and target.is_file():
+                content_type = "text/css" if target.suffix == ".css" else "application/javascript"
+                return self._serve_file(target, content_type)
+
+        if path == "/api/status":
+            return self._handle_get_status()
+        if path == "/api/sessions":
+            return self._handle_get_sessions()
+        if path.startswith("/api/sessions/"):
+            session_id = path.replace("/api/sessions/", "").strip()
+            return self._handle_get_session_details(session_id)
+
+        self.send_error(404, "Not Found")
+
+    def do_POST(self) -> None:
+        url = urllib.parse.urlparse(self.path)
+        path = url.path
+
+        content_length = int(self.headers.get("Content-Length", 0))
+        body = self.rfile.read(content_length) if content_length > 0 else b"{}"
+
+        try:
+            payload = json.loads(body.decode("utf-8")) if body else {}
+        except Exception:
+            payload = {}
+
+        if path == "/api/generate-sample":
+            return self._handle_generate_sample()
+        if path == "/api/ingest":
+            return self._handle_ingest(payload)
+        if path == "/api/upload":
+            return self._handle_upload(payload)
+        if path == "/api/fetch-audio":
+            return self._handle_fetch_audio(payload)
+        if path == "/api/query":
+            return self._handle_query(payload)
+
+        self.send_error(404, "Endpoint Not Found")
+
+    def _serve_file(self, file_path: Path, content_type: str) -> None:
+        if not file_path.exists():
+            self.send_error(404, "File Not Found")
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", f"{content_type}; charset=utf-8")
+        self.send_header("Content-Length", str(file_path.stat().st_size))
+        self.end_headers()
+        with file_path.open("rb") as handle:
+            self.wfile.write(handle.read())
+
+    def _send_json(self, data: dict, status: int = 200) -> None:
+        raw = json.dumps(data, indent=2).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def _handle_get_status(self) -> None:
+        config = load_config(CONFIG_PATH)
+        repo = create_repository(config)
+        sessions = repo.list_session_ids(WORKSPACE_ID)
+        self._send_json({
+            "mode": config.providers.mode,
+            "llm_model": config.llm.model_name,
+            "stt_model": config.stt.model_name,
+            "database": config.database.sqlite_path,
+            "sessions_count": len(sessions),
+        })
+
+    def _handle_get_sessions(self) -> None:
+        config = load_config(CONFIG_PATH)
+        repo = create_repository(config)
+        session_ids = repo.list_session_ids(WORKSPACE_ID)
+        out = []
+        for sid in reversed(session_ids):
+            transcript = repo.load_verified_transcript(sid)
+            report = repo.load_analysis_report(sid)
+            out.append({
+                "session_id": sid,
+                "title": sid.replace("sess_", "Session ").replace("_", " "),
+                "turn_count": len(transcript.turns) if transcript else 0,
+                "fact_count": len(report.facts) if report else 0,
+                "task_count": len(report.action_items) if report else 0,
+            })
+        self._send_json({"sessions": out})
+
+    def _handle_get_session_details(self, session_id: str) -> None:
+        config = load_config(CONFIG_PATH)
+        repo = create_repository(config)
+        transcript = repo.load_verified_transcript(session_id)
+        report = repo.load_analysis_report(session_id)
+
+        turns = []
+        if transcript:
+            for t in transcript.turns:
+                turns.append({
+                    "turn_id": t.turn_id,
+                    "speaker_name": t.speaker_name,
+                    "speaker_id": t.speaker_id,
+                    "start_ts": t.time_range.start_time_seconds,
+                    "end_ts": t.time_range.end_time_seconds,
+                    "text": t.text,
+                })
+
+        facts = []
+        decisions = []
+        action_items = []
+        if report:
+            for f in report.facts:
+                facts.append({"fact_id": f.fact_id, "statement": f.statement})
+            for d in report.decisions:
+                decisions.append({"decision_id": d.decision_id, "decision": d.decision, "agreed_by": d.agreed_by})
+            for a in report.action_items:
+                action_items.append({
+                    "task_id": a.task_id,
+                    "task_description": a.task_description,
+                    "assignee_name": a.assignee_name,
+                    "deadline": a.deadline,
+                })
+
+        self._send_json({
+            "session_id": session_id,
+            "title": session_id.replace("sess_", "Session ").replace("_", " "),
+            "recorded_at": datetime.now(UTC).isoformat(),
+            "transcript": turns,
+            "facts": facts,
+            "decisions": decisions,
+            "action_items": action_items,
+            "summary": {
+                "overview": f"Session intelligence for {session_id}.",
+                "discussion_highlights": [t["text"] for t in turns[:6]],
+            },
+        })
+
+    def _handle_generate_sample(self) -> None:
+        output_file = Path("sample_meeting.wav")
+        api_key = os.environ.get("OPENAI_API_KEY")
+        if api_key:
+            path = generate_real_speech_wav(output_file, api_key=api_key)
+        else:
+            path = generate_synthetic_acoustic_wav(output_file)
+
+        self._send_json({
+            "status": "success",
+            "file_path": str(path),
+            "size_bytes": path.stat().st_size,
+        })
+
+    def _ingest_audio_file(
+        self,
+        audio_path: Path,
+        session_title: str | None = None,
+        mode: str | None = None,
+    ) -> dict:
+        if mode:
+            os.environ["AI_LAYER_MODE"] = mode
+
+        config = load_config(CONFIG_PATH)
+        session_id = f"sess_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
+        title = session_title or audio_path.stem.replace("_", " ").title()
+
+        clips: list[AudioClip] = []
+        if audio_path.suffix.lower() == ".wav":
+            try:
+                segmenter = AudioSegmenter()
+                clips = segmenter.segment_wav(
+                    wav_path=audio_path,
+                    output_dir=Path("data/clips"),
+                    session_id=session_id,
+                )
+            except Exception:
+                clips = []
+
+        if not clips:
+            stt = create_stt_provider(config)
+            segments = stt.transcribe_file_segments(str(audio_path))
+            speaker_idx = 1
+            for idx, seg in enumerate(segments, start=1):
+                clip_id = f"clip_{session_id}_{idx:03d}"
+                spk = seg.get("speaker_id") or f"Speaker_{speaker_idx}"
+                speaker_idx = (speaker_idx % 3) + 1
+                clips.append(
+                    AudioClip(
+                        clip_id=clip_id,
+                        audio_path=str(audio_path),
+                        preliminary_speaker_id=spk,
+                        time_range=TimeRange(
+                            start_time_seconds=float(seg.get("start", 0.0)),
+                            end_time_seconds=float(seg.get("end", 0.0)),
+                        ),
+                    )
+                )
+
+        known_speakers = [
+            SpeakerProfile(speaker_id="spk_sarah", canonical_name="Sarah", aliases=["Sara", "Sarah Chen"]),
+            SpeakerProfile(speaker_id="spk_alex", canonical_name="Alex", aliases=["Alexander"]),
+            SpeakerProfile(speaker_id="spk_david", canonical_name="David", aliases=["Dave"]),
+        ]
+
+        session_metadata = SessionMetadata(
+            session_id=session_id,
+            session_title=title,
+            recorded_at=datetime.now(UTC).isoformat(),
+            participant_ids=["Speaker_1", "Speaker_2", "Speaker_3"],
+        )
+
+        orchestrator = AILayerOrchestrator.from_config_file(CONFIG_PATH, enable_storage=True)
+        result = orchestrator.process_audio_session(
+            session_metadata=session_metadata,
+            clips=clips,
+            known_speakers=known_speakers,
+        )
+
+        orchestrator.save_session_result(
+            workspace_id=WORKSPACE_ID,
+            session_metadata=session_metadata,
+            result=result,
+            audio_path=str(audio_path),
+        )
+
+        return {
+            "status": "success",
+            "session_id": session_id,
+            "title": title,
+            "turns_count": len(result.verified_transcript.turns),
+            "facts_count": len(result.analysis_report.facts),
+            "decisions_count": len(result.analysis_report.decisions),
+            "tasks_count": len(result.analysis_report.action_items),
+        }
+
+    def _handle_ingest(self, payload: dict) -> None:
+        audio_file = payload.get("file_path", "sample_meeting.wav")
+        audio_path = Path(audio_file)
+        if not audio_path.exists():
+            generate_synthetic_acoustic_wav(audio_path)
+
+        res = self._ingest_audio_file(
+            audio_path=audio_path,
+            session_title=payload.get("title"),
+            mode=payload.get("mode"),
+        )
+        self._send_json(res)
+
+    def _handle_upload(self, payload: dict) -> None:
+        audio_base64 = payload.get("audio_base64")
+        if not audio_base64:
+            self._send_json({"error": "Missing audio_base64 in payload"}, status=400)
+            return
+
+        filename = payload.get("filename", f"recording_{datetime.now().strftime('%Y%m%d_%H%M%S')}.webm")
+        safe_name = Path(filename).name
+        uploads_dir = Path("data/uploads")
+        uploads_dir.mkdir(parents=True, exist_ok=True)
+        target_path = uploads_dir / safe_name
+
+        try:
+            if "," in audio_base64:
+                audio_base64 = audio_base64.split(",", 1)[1]
+            raw_bytes = base64.b64decode(audio_base64)
+            with target_path.open("wb") as handle:
+                handle.write(raw_bytes)
+        except Exception as exc:
+            self._send_json({"error": f"Failed to decode audio: {exc}"}, status=400)
+            return
+
+        res = self._ingest_audio_file(
+            audio_path=target_path,
+            session_title=payload.get("title") or f"Uploaded {safe_name}",
+            mode=payload.get("mode"),
+        )
+        self._send_json(res)
+
+    def _handle_fetch_audio(self, payload: dict) -> None:
+        url = payload.get("url")
+        if not url:
+            self._send_json({"error": "Missing url in payload"}, status=400)
+            return
+
+        uploads_dir = Path("data/uploads")
+        uploads_dir.mkdir(parents=True, exist_ok=True)
+        ext = ".mp3"
+        if ".wav" in url.lower():
+            ext = ".wav"
+        elif ".m4a" in url.lower():
+            ext = ".m4a"
+        elif ".ogg" in url.lower():
+            ext = ".ogg"
+
+        filename = f"fetched_{datetime.now().strftime('%Y%m%d_%H%M%S')}{ext}"
+        target_path = uploads_dir / filename
+
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "AudioFilePlatform/1.0"})
+            with urllib.request.urlopen(req, timeout=30) as response, target_path.open("wb") as out_file:
+                out_file.write(response.read())
+        except Exception as exc:
+            self._send_json({"error": f"Failed to download audio: {exc}"}, status=400)
+            return
+
+        res = self._ingest_audio_file(
+            audio_path=target_path,
+            session_title=payload.get("title") or f"Fetched Audio: {target_path.name}",
+            mode=payload.get("mode"),
+        )
+        self._send_json(res)
+
+    def _handle_query(self, payload: dict) -> None:
+        query_text = payload.get("query", "")
+        session_id = payload.get("session_id")
+
+        orchestrator = AILayerOrchestrator.from_config_file(CONFIG_PATH, enable_storage=True)
+        answer = orchestrator.query_workspace(
+            query_text=query_text,
+            workspace_id=WORKSPACE_ID,
+            target_session_id=session_id,
+        )
+
+        citations = []
+        for c in answer.citations:
+            citations.append({
+                "speaker_name": c.speaker_name,
+                "timestamp_str": c.timestamp_str,
+                "verbatim_quote": c.verbatim_quote,
+            })
+
+        self._send_json({
+            "answer_text": answer.answer_text,
+            "citations": citations,
+            "is_found": answer.is_found,
+        })
+
+
+def run_server(port: int = 5000) -> None:
+    server_address = ("127.0.0.1", port)
+    httpd = HTTPServer(server_address, AudioFileAppHandler)
+    print("=" * 80)
+    print(f"  AUDIO FILE PLATFORM - WEB APPLICATION SERVER RUNNING")
+    print("=" * 80)
+    print(f"[*] Dashboard URL:  http://127.0.0.1:{port}")
+    print(f"[*] Database Path:  data/ai_layer.db")
+    print(f"[*] Press Ctrl+C to stop.")
+    print("=" * 80)
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        print("\n[*] Server stopped.")
+
+
+if __name__ == "__main__":
+    import argparse
+    parser = argparse.ArgumentParser(description="Run Audio File Web Server")
+    parser.add_argument("--port", type=int, default=5000, help="Port to listen on (default: 5000)")
+    args, _ = parser.parse_known_args()
+    run_server(args.port)
