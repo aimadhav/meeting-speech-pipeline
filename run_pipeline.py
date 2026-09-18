@@ -218,6 +218,49 @@ def main() -> None:
             for c in answer.citations:
                 print(f"      - {c.speaker_name} [{c.timestamp_str}]: \"{c.verbatim_quote}\"")
 
+    # =========================================================================
+    # EXTRA MODE: Direct Transcript Ingestion (No Audio STT Required)
+    # =========================================================================
+    print("\n" + "=" * 80)
+    print("  EXTRA MODE: DIRECT PASTED TRANSCRIPT INGESTION (STT BYPASS)")
+    print("=" * 80)
+
+    pasted_transcript = """
+    Sarah: Hi everyone, let's do a quick sync on the mobile release.
+    Alex: The backend authentication fix has landed on staging.
+    David: I will finish the smoke testing by tomorrow 3 PM.
+    Sarah: Excellent. We will proceed with the mobile app rollout on Thursday.
+    """
+
+    direct_metadata = SessionMetadata(
+        session_id="session_direct_transcript_001",
+        session_title="Mobile App Release Sync (Pasted Transcript)",
+        recorded_at="2026-09-17T16:00:00Z",
+        participant_ids=["Speaker_1", "Speaker_2", "Speaker_3"],
+        project_id="project_mobile_v2",
+    )
+
+    print("[*] Feeding raw pasted transcript directly into the Main Analyzer...")
+    direct_result = orchestrator.analyze_transcript(
+        transcript_input=pasted_transcript,
+        session_metadata=direct_metadata,
+        known_speakers=known_speakers,
+    )
+
+    orchestrator.save_session_result(
+        workspace_id=workspace_id,
+        session_metadata=direct_metadata,
+        result=direct_result,
+        audio_path=None,
+    )
+
+    print(f"[+] Direct transcript analyzed and persisted successfully!")
+    print(f"    - Turns: {len(direct_result.verified_transcript.turns)}")
+    print(f"    - Facts: {len(direct_result.analysis_report.facts)}")
+    print(f"    - Decisions: {len(direct_result.analysis_report.decisions)}")
+    print(f"    - Action Items: {len(direct_result.analysis_report.action_items)}")
+    print(f"    - Summary: {direct_result.session_summary.overview}")
+
     print("\n" + "=" * 80)
     print("  AI LAYER PIPELINE RUN SUCCEEDED!")
     print("=" * 80)

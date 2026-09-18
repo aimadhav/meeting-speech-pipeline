@@ -14,6 +14,39 @@ class SummarizationService:
         self._project_summarizer = ProjectSummarizer(llm_provider)
         self._include_action_items = config.include_action_items
 
+    def generate_session_overview(
+        self,
+        verified_transcript: VerifiedTranscript,
+        session_metadata: SessionMetadata,
+    ) -> tuple[str, list[str]]:
+        return self._session_summarizer.generate_overview(
+            verified_transcript, session_metadata
+        )
+
+    def assemble_session_summary(
+        self,
+        overview: str,
+        discussion_highlights: list[str],
+        analysis_report: AnalysisReport,
+        session_metadata: SessionMetadata,
+    ) -> SessionSummary:
+        summary = self._session_summarizer.assemble_session_summary(
+            overview=overview,
+            discussion_highlights=discussion_highlights,
+            analysis_report=analysis_report,
+            session_metadata=session_metadata,
+        )
+        if not self._include_action_items:
+            return SessionSummary(
+                session_id=summary.session_id,
+                title=summary.title,
+                overview=summary.overview,
+                discussion_highlights=summary.discussion_highlights,
+                decisions_summary=summary.decisions_summary,
+                action_items_summary=[],
+            )
+        return summary
+
     def summarize_session(
         self,
         verified_transcript: VerifiedTranscript,

@@ -56,6 +56,31 @@ class MockLLMProvider:
                 ]
             }
 
+        if "structured conversation intelligence" in lowered or ("facts" in lowered and "decisions" in lowered and "action items" in lowered):
+            return {
+                "facts": [
+                    {
+                        "statement": "The client renewed the annual contract on Monday.",
+                        "turn_id": "turn_2",
+                    }
+                ],
+                "decisions": [
+                    {
+                        "decision": "The team decided to reschedule the launch date to October 15.",
+                        "agreed_by": ["Sarah", "Alex"],
+                        "turn_id": "turn_3",
+                    }
+                ],
+                "action_items": [
+                    {
+                        "task_description": "Prepare the slide deck",
+                        "assignee_name": "David",
+                        "deadline": "Friday",
+                        "turn_id": "turn_4",
+                    }
+                ],
+            }
+
         if "extract facts" in lowered or "factual" in lowered:
             return {
                 "facts": [

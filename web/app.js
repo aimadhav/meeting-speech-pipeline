@@ -21,6 +21,20 @@ document.addEventListener('DOMContentLoaded', () => {
   loadSystemStatus();
   loadSessions();
 
+  const globalModelSelect = document.getElementById('global-model-select');
+  if (globalModelSelect) {
+    globalModelSelect.addEventListener('change', async (e) => {
+      await setSystemMode(e.target.value);
+    });
+  }
+
+  const modalModeSelect = document.getElementById('ingest-provider-mode');
+  if (modalModeSelect) {
+    modalModeSelect.addEventListener('change', async (e) => {
+      await setSystemMode(e.target.value);
+    });
+  }
+
   const generateBtn = document.getElementById('btn-generate-sample');
   if (generateBtn) generateBtn.addEventListener('click', handleGenerateSample);
 
@@ -55,6 +69,7 @@ function initModal() {
   const modal = document.getElementById('ingest-modal');
   const openBtn = document.getElementById('btn-open-ingest-modal');
   const recordNavBtn = document.getElementById('btn-record-mic');
+  const pasteNavBtn = document.getElementById('btn-paste-transcript-modal');
   const closeBtn = document.getElementById('btn-close-modal');
   const cancelBtn = document.getElementById('btn-cancel-ingest');
 
@@ -69,6 +84,31 @@ function initModal() {
     recordNavBtn.addEventListener('click', () => {
       modal.style.display = 'flex';
       switchSourceTab('source-mic');
+    });
+  }
+
+  if (pasteNavBtn) {
+    pasteNavBtn.addEventListener('click', () => {
+      modal.style.display = 'flex';
+      switchSourceTab('source-transcript');
+    });
+  }
+
+  const sampleTranscriptBtn = document.getElementById('btn-paste-sample-transcript');
+  if (sampleTranscriptBtn) {
+    sampleTranscriptBtn.addEventListener('click', () => {
+      const textarea = document.getElementById('ingest-transcript-text');
+      const titleInput = document.getElementById('ingest-session-title');
+      if (textarea) {
+        textarea.value = `Sarah: Welcome everyone. Let's align on the Q4 release roadmap and critical deliverables.
+Alex: I have verified that all core backend migrations are finished and unit tests are passing.
+David: That's great news. I will finalize the API security checklist and review all endpoint permissions by Friday 5 PM.
+Sarah: Perfect. The team decided to target the official product release for October 15.
+Alex: Agreed. I will coordinate with DevOps on the deployment rollback strategy.`;
+      }
+      if (titleInput && (!titleInput.value || titleInput.value === 'Executive Strategy Sync')) {
+        titleInput.value = 'Q4 Roadmap & Release Sync';
+      }
     });
   }
 
@@ -338,14 +378,58 @@ async function loadSystemStatus() {
   try {
     const res = await fetch('/api/status');
     const data = await res.json();
-    const badge = document.getElementById('provider-badge');
-    if (badge) {
-      badge.textContent = `${data.mode.toUpperCase()} MODE | ${data.sessions_count} Sessions`;
-    }
+    updateStatusBadge(data);
+    syncModelSelects(data.mode);
   } catch (err) {
     console.error('Failed to load status:', err);
   }
 }
+
+function updateStatusBadge(data) {
+  const badge = document.getElementById('provider-badge');
+  if (badge) {
+    const modelLabel = data.llm_model ? ` (${data.llm_model})` : '';
+    badge.textContent = `${data.mode.toUpperCase()}${modelLabel} | ${data.sessions_count || 0} Sessions`;
+  }
+}
+
+function syncModelSelects(mode) {
+  if (!mode) return;
+  const globalSel = document.getElementById('global-model-select');
+  if (globalSel) globalSel.value = mode;
+
+  const modalSel = document.getElementById('ingest-provider-mode');
+  if (modalSel) modalSel.value = mode;
+
+  const hint = document.getElementById('provider-mode-hint');
+  if (hint) {
+    if (mode === 'gemini') {
+      hint.textContent = 'Processes audio clips directly using Gemini native multimodal audio + text extraction.';
+    } else if (mode === 'openai') {
+      hint.textContent = 'Transcribes with Whisper-1 STT and extracts insights with GPT-4o.';
+    } else {
+      hint.textContent = 'Deterministic offline mock (zero cost, tests complete pipeline logic).';
+    }
+  }
+}
+
+async function setSystemMode(mode) {
+  try {
+    const res = await fetch('/api/set-mode', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode: mode }),
+    });
+    const data = await res.json();
+    updateStatusBadge(data);
+    syncModelSelects(data.mode);
+  } catch (err) {
+    console.error('Failed to set system mode:', err);
+  }
+}
+
+let activePollingInterval = null;
+let activePollingSessionId = null;
 
 // Fetch Sessions List
 async function loadSessions() {
@@ -367,8 +451,16 @@ async function loadSessions() {
       const isCardActive = currentSessionId ? s.session_id === currentSessionId : idx === 0;
       card.className = `session-card ${isCardActive ? 'active' : ''}`;
       card.setAttribute('data-id', s.session_id);
+
+      let statusBadgeHtml = '';
+      if (s.status === 'processing') {
+        statusBadgeHtml = '<span class="session-status-tag processing">Live</span>';
+      } else if (s.status === 'failed') {
+        statusBadgeHtml = '<span class="session-status-tag failed">Partial</span>';
+      }
+
       card.innerHTML = `
-        <div class="session-card-title">${escapeHtml(s.title || s.session_id)}</div>
+        <div class="session-card-title">${escapeHtml(s.title || s.session_id)} ${statusBadgeHtml}</div>
         <div class="session-card-meta">
           <span>${s.turn_count || 0} turns</span> &bull; 
           <span>${s.fact_count || 0} facts</span> &bull; 
@@ -392,6 +484,227 @@ async function loadSessions() {
   }
 }
 
+// Render Helper Functions for Individual Sections
+function renderTranscript(transcript, isProcessing = false) {
+  const container = document.getElementById('transcript-stream-container');
+  if (!container) return;
+  if (!transcript || transcript.length === 0) {
+    if (isProcessing) {
+      container.innerHTML = '<div class="loading-shimmer-box">Transcribing dialogue &amp; resolving speaker identities...</div>';
+    } else {
+      container.innerHTML = '<div class="empty-state">No transcript turns recorded for this session.</div>';
+    }
+  } else {
+    container.innerHTML = transcript.map(turn => `
+      <div class="turn-card">
+        <div class="turn-avatar">${turn.speaker_name ? turn.speaker_name[0].toUpperCase() : 'S'}</div>
+        <div class="turn-content">
+          <div class="turn-header">
+            <span class="turn-speaker-name">${escapeHtml(turn.speaker_name)}</span>
+            <span class="turn-timestamp">[${turn.start_ts.toFixed(1)}s - ${turn.end_ts.toFixed(1)}s]</span>
+          </div>
+          <p class="turn-text">${escapeHtml(turn.text)}</p>
+        </div>
+      </div>
+    `).join('');
+  }
+}
+
+function renderDecisions(decisions, isProcessing = false) {
+  const container = document.getElementById('decisions-cards-container');
+  const countBadge = document.getElementById('decisions-count-badge');
+  if (countBadge) countBadge.textContent = decisions ? decisions.length : 0;
+  if (!container) return;
+
+  if (!decisions || decisions.length === 0) {
+    if (isProcessing) {
+      container.innerHTML = '<div class="loading-shimmer-box">Extracting consensus &amp; agreed decisions...</div>';
+    } else {
+      container.innerHTML = '<div class="empty-state">No agreed decisions detected in this conversation.</div>';
+    }
+  } else {
+    container.innerHTML = decisions.map(d => `
+      <div class="item-card">
+        <div class="item-card-title">${escapeHtml(d.decision)}</div>
+        <div class="item-card-meta">Agreed by: ${escapeHtml(d.agreed_by.join(', ') || 'Team')}</div>
+      </div>
+    `).join('');
+  }
+}
+
+function renderTasks(actionItems, isProcessing = false) {
+  const container = document.getElementById('tasks-cards-container');
+  const countBadge = document.getElementById('tasks-count-badge');
+  if (countBadge) countBadge.textContent = actionItems ? actionItems.length : 0;
+  if (!container) return;
+
+  if (!actionItems || actionItems.length === 0) {
+    if (isProcessing) {
+      container.innerHTML = '<div class="loading-shimmer-box">Extracting action items, assignees &amp; deadlines...</div>';
+    } else {
+      container.innerHTML = '<div class="empty-state">No action items detected in this conversation.</div>';
+    }
+  } else {
+    container.innerHTML = actionItems.map(t => `
+      <div class="item-card">
+        <div class="item-card-title">${escapeHtml(t.task_description)}</div>
+        <div class="item-card-meta">Assignee: <strong>${escapeHtml(t.assignee_name)}</strong> ${t.deadline ? `&bull; Due: ${escapeHtml(t.deadline)}` : ''}</div>
+      </div>
+    `).join('');
+  }
+}
+
+function renderFacts(facts, isProcessing = false) {
+  const container = document.getElementById('facts-cards-container');
+  const countBadge = document.getElementById('facts-count-badge');
+  if (countBadge) countBadge.textContent = facts ? facts.length : 0;
+  if (!container) return;
+
+  if (!facts || facts.length === 0) {
+    if (isProcessing) {
+      container.innerHTML = '<div class="loading-shimmer-box">Extracting verified factual statements...</div>';
+    } else {
+      container.innerHTML = '<div class="empty-state">No verified factual statements detected.</div>';
+    }
+  } else {
+    container.innerHTML = facts.map(f => `
+      <div class="item-card">
+        <div class="item-card-title">${escapeHtml(f.statement)}</div>
+        <div class="item-card-meta">Verified Statement</div>
+      </div>
+    `).join('');
+  }
+}
+
+function renderSummary(summary) {
+  const overviewEl = document.getElementById('summary-overview-text');
+  const hlContainer = document.getElementById('summary-highlights-list');
+  if (overviewEl && summary) {
+    overviewEl.textContent = summary.overview || 'Synthesizing overview...';
+  }
+  if (hlContainer && summary && summary.discussion_highlights) {
+    hlContainer.innerHTML = summary.discussion_highlights.map(h => `<li>${escapeHtml(h)}</li>`).join('');
+  }
+}
+
+// Update the Progress Tracker UI
+function updateTrackerUI(sessionData) {
+  const tracker = document.getElementById('session-processing-tracker');
+  if (!tracker) return;
+
+  const turns = sessionData.transcript || [];
+  const tasks = sessionData.action_items || [];
+  const decisions = sessionData.decisions || [];
+  const facts = sessionData.facts || [];
+  const summary = sessionData.summary || {};
+  const status = sessionData.status || 'processing';
+
+  let percent = 20;
+  if (turns.length > 0) percent += 20;
+  if (tasks.length > 0) percent += 15;
+  if (decisions.length > 0) percent += 15;
+  if (facts.length > 0) percent += 15;
+  if (summary.overview && !summary.overview.includes('Synthesizing') && !summary.overview.includes('Session intelligence')) percent += 15;
+
+  if (status === 'completed') percent = 100;
+  percent = Math.min(100, percent);
+
+  const fill = document.getElementById('tracker-progress-fill');
+  const percentEl = document.getElementById('tracker-percentage');
+  const statusText = document.getElementById('tracker-status-text');
+  const pulseDot = document.getElementById('tracker-pulse-dot');
+
+  if (fill) fill.style.width = `${percent}%`;
+  if (percentEl) percentEl.textContent = `${percent}%`;
+
+  // Update Chips
+  setChipState('stage-chip-transcript', 'badge-transcript', turns.length > 0 ? 'completed' : 'active', turns.length > 0 ? `${turns.length} Turns` : 'Processing');
+  setChipState('stage-chip-tasks', 'badge-tasks', tasks.length > 0 ? 'completed' : 'active', tasks.length > 0 ? `${tasks.length} Saved` : 'Extracting');
+  setChipState('stage-chip-decisions', 'badge-decisions', decisions.length > 0 ? 'completed' : 'active', decisions.length > 0 ? `${decisions.length} Saved` : 'Extracting');
+  setChipState('stage-chip-facts', 'badge-facts', facts.length > 0 ? 'completed' : 'active', facts.length > 0 ? `${facts.length} Saved` : 'Extracting');
+
+  const summaryReady = summary.overview && !summary.overview.includes('Synthesizing');
+  setChipState('stage-chip-summary', 'badge-summary', summaryReady ? 'completed' : 'pending', summaryReady ? 'Ready' : 'Waiting');
+  setChipState('stage-chip-memory', 'badge-memory', status === 'completed' ? 'completed' : 'pending', status === 'completed' ? 'Synced' : 'Pending');
+
+  if (status === 'completed') {
+    if (statusText) statusText.textContent = '✓ Analysis Complete — All Intelligence & Memory Saved';
+    if (pulseDot) {
+      pulseDot.className = 'live-pulse-dot completed';
+    }
+  } else if (status === 'failed') {
+    if (statusText) statusText.textContent = `⚠ Analysis Warning: ${sessionData.progress?.error || 'Partial insights preserved'}`;
+    if (pulseDot) {
+      pulseDot.className = 'live-pulse-dot error';
+    }
+  } else {
+    if (statusText) statusText.textContent = 'Live Analysis Running — Saving Insights Progressively...';
+    if (pulseDot) {
+      pulseDot.className = 'live-pulse-dot';
+    }
+  }
+}
+
+function setChipState(chipId, badgeId, state, text) {
+  const chip = document.getElementById(chipId);
+  const badge = document.getElementById(badgeId);
+  if (chip) {
+    chip.className = `stage-chip ${state}`;
+  }
+  if (badge) {
+    badge.textContent = text;
+  }
+}
+
+function startLivePolling(sessionId) {
+  stopLivePolling();
+  activePollingSessionId = sessionId;
+
+  activePollingInterval = setInterval(async () => {
+    if (currentSessionId !== activePollingSessionId) {
+      stopLivePolling();
+      return;
+    }
+
+    try {
+      const res = await fetch(`/api/sessions/${activePollingSessionId}`);
+      if (!res.ok) return;
+      const data = await res.json();
+
+      // Live update sections as they arrive
+      const isProc = data.status === 'processing';
+      renderTranscript(data.transcript, isProc);
+      renderTasks(data.action_items, isProc);
+      renderDecisions(data.decisions, isProc);
+      renderFacts(data.facts, isProc);
+      if (data.summary) renderSummary(data.summary);
+
+      // Live update header turns
+      const turnCountEl = document.getElementById('hero-turn-count');
+      if (turnCountEl && data.transcript) {
+        turnCountEl.textContent = `${data.transcript.length} Turns`;
+      }
+
+      updateTrackerUI(data);
+
+      if (data.status === 'completed' || data.status === 'failed') {
+        stopLivePolling();
+        await loadSessions();
+      }
+    } catch (err) {
+      console.warn('Polling error:', err);
+    }
+  }, 1000);
+}
+
+function stopLivePolling() {
+  if (activePollingInterval) {
+    clearInterval(activePollingInterval);
+    activePollingInterval = null;
+  }
+  activePollingSessionId = null;
+}
+
 // Load Full Session Details
 async function loadSessionDetails(sessionId) {
   currentSessionId = sessionId;
@@ -403,80 +716,29 @@ async function loadSessionDetails(sessionId) {
     document.getElementById('hero-session-id').textContent = data.session_id;
     document.getElementById('hero-session-title').textContent = data.title || data.session_id;
     document.getElementById('hero-recorded-date').textContent = `Recorded: ${data.recorded_at ? data.recorded_at.split('T')[0] : 'Recent'}`;
-    document.getElementById('hero-turn-count').textContent = `${data.transcript.length} Turns`;
-    const speakers = [...new Set(data.transcript.map(t => t.speaker_name))].join(', ');
-    document.getElementById('hero-participants').textContent = `Speakers: ${speakers || 'Unknown'}`;
+    document.getElementById('hero-turn-count').textContent = `${(data.transcript || []).length} Turns`;
+    const speakers = [...new Set((data.transcript || []).map(t => t.speaker_name))].join(', ');
+    document.getElementById('hero-participants').textContent = `Speakers: ${speakers || 'Processing...'}`;
 
-    // Render Transcript
-    const transcriptContainer = document.getElementById('transcript-stream-container');
-    if (data.transcript.length === 0) {
-      transcriptContainer.innerHTML = '<div class="empty-state">No transcript turns found.</div>';
-    } else {
-      transcriptContainer.innerHTML = data.transcript.map(turn => `
-        <div class="turn-card">
-          <div class="turn-avatar">${turn.speaker_name ? turn.speaker_name[0].toUpperCase() : 'S'}</div>
-          <div class="turn-content">
-            <div class="turn-header">
-              <span class="turn-speaker-name">${escapeHtml(turn.speaker_name)}</span>
-              <span class="turn-timestamp">[${turn.start_ts.toFixed(1)}s - ${turn.end_ts.toFixed(1)}s]</span>
-            </div>
-            <p class="turn-text">${escapeHtml(turn.text)}</p>
-          </div>
-        </div>
-      `).join('');
-    }
+    // Render individual sections
+    const isProc = data.status === 'processing';
+    renderTranscript(data.transcript, isProc);
+    renderDecisions(data.decisions, isProc);
+    renderTasks(data.action_items, isProc);
+    renderFacts(data.facts, isProc);
+    renderSummary(data.summary);
 
-    // Render Decisions
-    const decisionsContainer = document.getElementById('decisions-cards-container');
-    document.getElementById('decisions-count-badge').textContent = data.decisions.length;
-    if (data.decisions.length === 0) {
-      decisionsContainer.innerHTML = '<div class="empty-state">No decisions extracted.</div>';
-    } else {
-      decisionsContainer.innerHTML = data.decisions.map(d => `
-        <div class="item-card">
-          <div class="item-card-title">${escapeHtml(d.decision)}</div>
-          <div class="item-card-meta">Agreed by: ${escapeHtml(d.agreed_by.join(', ') || 'Team')}</div>
-        </div>
-      `).join('');
-    }
-
-    // Render Tasks
-    const tasksContainer = document.getElementById('tasks-cards-container');
-    document.getElementById('tasks-count-badge').textContent = data.action_items.length;
-    if (data.action_items.length === 0) {
-      tasksContainer.innerHTML = '<div class="empty-state">No action items extracted.</div>';
-    } else {
-      tasksContainer.innerHTML = data.action_items.map(t => `
-        <div class="item-card">
-          <div class="item-card-title">${escapeHtml(t.task_description)}</div>
-          <div class="item-card-meta">Assignee: <strong>${escapeHtml(t.assignee_name)}</strong> ${t.deadline ? `&bull; Due: ${escapeHtml(t.deadline)}` : ''}</div>
-        </div>
-      `).join('');
-    }
-
-    // Render Facts
-    const factsContainer = document.getElementById('facts-cards-container');
-    document.getElementById('facts-count-badge').textContent = data.facts.length;
-    if (data.facts.length === 0) {
-      factsContainer.innerHTML = '<div class="empty-state">No facts extracted.</div>';
-    } else {
-      factsContainer.innerHTML = data.facts.map(f => `
-        <div class="item-card">
-          <div class="item-card-title">${escapeHtml(f.statement)}</div>
-          <div class="item-card-meta">Verified Statement</div>
-        </div>
-      `).join('');
-    }
-
-    // Render Executive Summary
-    if (data.summary) {
-      document.getElementById('summary-overview-text').textContent = data.summary.overview || 'No overview available.';
-      const hlContainer = document.getElementById('summary-highlights-list');
-      if (data.summary.discussion_highlights && data.summary.discussion_highlights.length > 0) {
-        hlContainer.innerHTML = data.summary.discussion_highlights.map(h => `<li>${escapeHtml(h)}</li>`).join('');
-      } else {
-        hlContainer.innerHTML = '<li>No highlights recorded.</li>';
+    // Tracker visibility based on session state
+    const tracker = document.getElementById('session-processing-tracker');
+    if (data.status === 'processing') {
+      if (tracker) tracker.style.display = 'block';
+      updateTrackerUI(data);
+      if (!activePollingSessionId || activePollingSessionId !== sessionId) {
+        startLivePolling(sessionId);
       }
+    } else {
+      if (tracker) tracker.style.display = 'none';
+      stopLivePolling();
     }
   } catch (err) {
     console.error('Error loading session details:', err);
@@ -509,7 +771,6 @@ async function handleIngestForm(e) {
 
   const title = document.getElementById('ingest-session-title').value.trim();
   const mode = document.getElementById('ingest-provider-mode').value;
-  const submitBtn = document.getElementById('btn-submit-ingest');
 
   let endpoint = '';
   let payload = {};
@@ -562,10 +823,71 @@ async function handleIngestForm(e) {
       title: title,
       mode: mode,
     };
+  } else if (activeSourceTab === 'source-transcript') {
+    const text = document.getElementById('ingest-transcript-text').value.trim();
+    if (!text) {
+      alert('Please paste or enter your conversation transcript first.');
+      return;
+    }
+    endpoint = '/api/analyze-transcript';
+    payload = {
+      transcript_text: text,
+      title: title,
+      mode: mode,
+    };
   }
 
-  submitBtn.disabled = true;
-  submitBtn.textContent = 'Processing Audio Intelligence...';
+  // =========================================================================
+  // KEY REQUIREMENT 2: IMMEDIATELY CLOSE THE DIALOG BOX!
+  // Do not keep the user on the modal dialog. Navigate them to the session page
+  // and display live section-by-section progress.
+  // =========================================================================
+  closeModal();
+  resetUploadedFile();
+  recordedAudioBase64 = null;
+
+  // Immediately prepare the session dashboard view
+  const provisionalTitle = title || 'Processing Meeting';
+  document.getElementById('hero-session-id').textContent = 'INITIALIZING SESSION...';
+  document.getElementById('hero-session-title').textContent = provisionalTitle;
+  document.getElementById('hero-recorded-date').textContent = 'Recorded: Just now';
+  document.getElementById('hero-turn-count').textContent = 'Analyzing...';
+  document.getElementById('hero-participants').textContent = `AI Engine: ${mode.toUpperCase()}`;
+
+  // Show shimmer placeholders in all sections
+  renderTranscript([], true);
+  renderTasks([], true);
+  renderDecisions([], true);
+  renderFacts([], true);
+  renderSummary({
+    overview: 'Initializing session intelligence pipeline and parsing transcript...',
+    discussion_highlights: ['Analyzing speaker dialogue...'],
+  });
+
+  // Reveal the Progress Tracker Card
+  const tracker = document.getElementById('session-processing-tracker');
+  if (tracker) {
+    tracker.style.display = 'block';
+    const fill = document.getElementById('tracker-progress-fill');
+    const percentEl = document.getElementById('tracker-percentage');
+    const statusText = document.getElementById('tracker-status-text');
+    const pulseDot = document.getElementById('tracker-pulse-dot');
+    if (fill) fill.style.width = '15%';
+    if (percentEl) percentEl.textContent = '15%';
+    if (statusText) statusText.textContent = 'Session Initialized — Starting Parallel Extractors...';
+    if (pulseDot) pulseDot.className = 'live-pulse-dot';
+
+    setChipState('stage-chip-transcript', 'badge-transcript', 'active', 'Running');
+    setChipState('stage-chip-tasks', 'badge-tasks', 'active', 'Running');
+    setChipState('stage-chip-decisions', 'badge-decisions', 'active', 'Running');
+    setChipState('stage-chip-facts', 'badge-facts', 'active', 'Running');
+    setChipState('stage-chip-summary', 'badge-summary', 'pending', 'Waiting');
+    setChipState('stage-chip-memory', 'badge-memory', 'pending', 'Waiting');
+  }
+
+  // Ensure user is on the first tab
+  const transcriptTabBtn = document.getElementById('btn-tab-transcript');
+  if (transcriptTabBtn) transcriptTabBtn.click();
 
   try {
     const res = await fetch(endpoint, {
@@ -576,28 +898,30 @@ async function handleIngestForm(e) {
     const data = await res.json();
 
     if (data.error) {
+      if (tracker) {
+        document.getElementById('tracker-status-text').textContent = `⚠ Ingestion failed: ${data.error}`;
+        document.getElementById('tracker-pulse-dot').className = 'live-pulse-dot error';
+      }
       alert(`Ingestion failed: ${data.error}`);
-    } else {
-      closeModal();
-      resetUploadedFile();
-      recordedAudioBase64 = null;
-
-      await loadSessions();
-      await loadSystemStatus();
-
-      if (data.session_id) {
-        currentSessionId = data.session_id;
-        await loadSessionDetails(data.session_id);
+    } else if (data.session_id) {
+      currentSessionId = data.session_id;
+      document.getElementById('hero-session-id').textContent = data.session_id;
+      document.getElementById('hero-session-title').textContent = data.title || provisionalTitle;
+      if (data.turn_count !== undefined) {
+        document.getElementById('hero-turn-count').textContent = `${data.turn_count} Turns`;
       }
 
-      alert(`Session '${title || data.session_id}' ingested successfully!\nTurns: ${data.turns_count || 0} | Facts: ${data.facts_count || 0} | Tasks: ${data.tasks_count || 0}`);
+      // Start live section polling
+      startLivePolling(data.session_id);
+      await loadSessions();
+      await loadSystemStatus();
     }
   } catch (err) {
-    alert('Failed to ingest session: ' + err.message);
-    console.error(err);
-  } finally {
-    submitBtn.disabled = false;
-    submitBtn.textContent = 'Process & Ingest Meeting';
+    console.error('Request dispatch error:', err);
+    if (tracker) {
+      document.getElementById('tracker-status-text').textContent = `⚠ Connection error: ${err.message}`;
+      document.getElementById('tracker-pulse-dot').className = 'live-pulse-dot error';
+    }
   }
 }
 

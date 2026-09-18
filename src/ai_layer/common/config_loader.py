@@ -128,24 +128,45 @@ def load_config(config_file_path: str = "configs/ai_layer_config.yaml") -> AILay
     query_answering = _require_section(raw, "query_answering")
 
     mode = os.environ.get("AI_LAYER_MODE", str(providers.get("mode", "mock"))).lower()
+
+    llm_model = str(llm["model_name"])
+    stt_model = str(stt["model_name"])
+    embed_model = str(embedding["model_name"])
+    embed_dim = int(embedding["dimensions"])
+    llm_key_env = str(llm["api_key_env_var"])
+    embed_key_env = str(embedding["api_key_env_var"])
+
+    if mode == "gemini":
+        if "gpt" in llm_model.lower() or "gemini-3" in llm_model.lower() or not llm_model:
+            llm_model = os.environ.get("GEMINI_LLM_MODEL", "gemini-2.0-flash")
+        if "whisper" in stt_model.lower() or "gemini-3" in stt_model.lower() or not stt_model:
+            stt_model = os.environ.get("GEMINI_STT_MODEL", "gemini-2.0-flash")
+        if "text-embedding-3" in embed_model.lower() or "gemini-embedding-001" in embed_model.lower() or not embed_model:
+            embed_model = os.environ.get("GEMINI_EMBEDDING_MODEL", "text-embedding-004")
+            embed_dim = 768
+        if llm_key_env == "OPENAI_API_KEY":
+            llm_key_env = "GEMINI_API_KEY"
+        if embed_key_env == "OPENAI_API_KEY":
+            embed_key_env = "GEMINI_API_KEY"
+
     return AILayerConfig(
         providers=ProvidersConfig(mode=mode),
         llm=LLMConfig(
-            model_name=str(llm["model_name"]),
+            model_name=llm_model,
             temperature=float(llm["temperature"]),
             timeout_seconds=float(llm["timeout_seconds"]),
             max_retries=int(llm["max_retries"]),
-            api_key_env_var=str(llm["api_key_env_var"]),
+            api_key_env_var=llm_key_env,
         ),
         stt=STTConfig(
-            model_name=str(stt["model_name"]),
+            model_name=stt_model,
             language=str(stt["language"]),
             device=str(stt["device"]),
         ),
         embedding=EmbeddingConfig(
-            model_name=str(embedding["model_name"]),
-            api_key_env_var=str(embedding["api_key_env_var"]),
-            dimensions=int(embedding["dimensions"]),
+            model_name=embed_model,
+            api_key_env_var=embed_key_env,
+            dimensions=embed_dim,
         ),
         database=DatabaseConfig(
             backend=str(database["backend"]),

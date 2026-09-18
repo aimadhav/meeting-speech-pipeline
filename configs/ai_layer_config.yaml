@@ -1,22 +1,22 @@
 providers:
-  mode: "mock"  # mock | openai
+  mode: "mock"  # mock | openai | gemini
 
 llm:
-  model_name: "gpt-4o"
+  model_name: "gpt-4o"  # For Gemini: "gemini-2.0-flash"
   temperature: 0.1
   timeout_seconds: 30.0
   max_retries: 3
-  api_key_env_var: "OPENAI_API_KEY"
+  api_key_env_var: "OPENAI_API_KEY"  # For Gemini: "GEMINI_API_KEY" or "GOOGLE_API_KEY"
 
 stt:
-  model_name: "whisper-1"
+  model_name: "whisper-1"  # For Gemini: "gemini-2.0-flash"
   language: "en"
   device: "cpu"
 
 embedding:
-  model_name: "text-embedding-3-small"
-  api_key_env_var: "OPENAI_API_KEY"
-  dimensions: 1536
+  model_name: "text-embedding-3-small"  # For Gemini: "text-embedding-004"
+  api_key_env_var: "OPENAI_API_KEY"     # For Gemini: "GEMINI_API_KEY" or "GOOGLE_API_KEY"
+  dimensions: 1536                      # For Gemini text-embedding-004: 768
 
 database:
   backend: "sqlite"  # sqlite | postgres

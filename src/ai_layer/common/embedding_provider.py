@@ -12,6 +12,9 @@ class EmbeddingProvider(Protocol):
     def embed_text(self, text: str) -> list[float]:
         ...
 
+    def embed_texts(self, texts: list[str]) -> list[list[float]]:
+        ...
+
 
 class MockEmbeddingProvider:
     """Deterministic pseudo-embeddings for offline tests."""
@@ -31,6 +34,9 @@ class MockEmbeddingProvider:
         norm = math.sqrt(sum(value * value for value in vector)) or 1.0
         return [value / norm for value in vector]
 
+    def embed_texts(self, texts: list[str]) -> list[list[float]]:
+        return [self.embed_text(text) for text in texts]
+
 
 class OpenAIEmbeddingProvider:
     def __init__(self, config: EmbeddingConfig) -> None:
@@ -48,9 +54,25 @@ class OpenAIEmbeddingProvider:
             ) from exc
         self._client = OpenAI(api_key=self._api_key)
 
-    def embed_text(self, text: str) -> list[float]:
+    def embed_texts(self, texts: list[str]) -> list[list[float]]:
+        if not texts:
+            return []
         response = self._client.embeddings.create(
             model=self._config.model_name,
-            input=text,
+            input=texts,
         )
-        return list(response.data[0].embedding)
+        return [list(item.embedding) for item in response.data]
+
+    def embed_text(self, text: str) -> list[float]:
+        results = self.embed_texts([text])
+        return results[0] if results else []
+
+
+from ai_layer.common.gemini_embedding_provider import GeminiEmbeddingProvider  # noqa: E402
+
+__all__ = [
+    "EmbeddingProvider",
+    "MockEmbeddingProvider",
+    "OpenAIEmbeddingProvider",
+    "GeminiEmbeddingProvider",
+]

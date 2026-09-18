@@ -74,3 +74,19 @@ User Query Interface:
 5. **Knowledge Integration**: The database management sublayer checks existing database records to see if the new information reinforces, updates, or contradicts older information, and saves the updated state.
 6. **Summary Generation**: Summaries are produced for the individual session and updated for any associated ongoing project.
 7. **Query Answering**: When a user asks a question, the query answering sublayer searches the historical database to provide an accurate answer referencing specific conversations and speakers.
+
+---
+
+## 4. Modes of Operation
+
+The architecture cleanly decouples the **STT Layer** from the **Main Analyzer**:
+
+### Mode 1: Audio Processing Pipeline
+- **Input**: Audio recordings (.wav, .mp3, .webm, mic, url) segmented into clips.
+- **Workflow**: Sliced clips -> STT Transcription -> Speaker Verification -> Main Analyzer (facts, decisions, action items, summaries) -> Long-Term Database.
+
+### Mode 2: Direct Transcript Ingestion (STT Bypass)
+- **Input**: Pasted or uploaded transcript text (dialogue, timestamps, subtitles, or JSON).
+- **Workflow**: Raw Text -> `TranscriptParser` -> Main Analyzer (`MainAnalyzerService`) -> Long-Term Database.
+- **Benefits**: Instant analysis of pre-existing meeting notes, Google Meet / Zoom / Teams transcripts, or text logs without running speech recognition models.
+

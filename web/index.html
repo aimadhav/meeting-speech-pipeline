@@ -34,6 +34,14 @@
       </div>
 
       <div class="nav-controls">
+        <div class="model-select-wrapper">
+          <label for="global-model-select" class="model-select-label">AI Engine:</label>
+          <select id="global-model-select" class="nav-model-select">
+            <option value="gemini">Google Gemini 2.0 Flash</option>
+            <option value="openai">OpenAI (Whisper + GPT-4o)</option>
+            <option value="mock">Offline Mock Mode</option>
+          </select>
+        </div>
         <div class="status-pill" id="system-status-pill">
           <span class="status-dot"></span>
           <span id="provider-badge">Connecting...</span>
@@ -47,6 +55,15 @@
             <polygon points="5 3 19 12 5 21 5 3"/>
           </svg>
           Generate Sample
+        </button>
+        <button id="btn-paste-transcript-modal" class="btn btn-secondary">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+            <polyline points="14 2 14 8 20 8"/>
+            <line x1="16" y1="13" x2="8" y2="13"/>
+            <line x1="16" y1="17" x2="8" y2="17"/>
+          </svg>
+          Paste Transcript
         </button>
         <button id="btn-open-ingest-modal" class="btn btn-primary">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -91,6 +108,54 @@
               <span id="hero-turn-count">0 Turns</span>
               <span class="meta-dot">&bull;</span>
               <span id="hero-participants">Participants: None</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Live Processing & Progress Tracker -->
+        <div class="processing-tracker" id="session-processing-tracker" style="display: none;">
+          <div class="tracker-header">
+            <div class="tracker-status-row">
+              <div class="tracker-live-indicator">
+                <span class="live-pulse-dot" id="tracker-pulse-dot"></span>
+                <span id="tracker-status-text">Processing Session Intelligence...</span>
+              </div>
+              <span class="tracker-percentage" id="tracker-percentage">0%</span>
+            </div>
+            <div class="progress-bar-rail">
+              <div class="progress-bar-fill" id="tracker-progress-fill" style="width: 0%;"></div>
+            </div>
+          </div>
+          <div class="stage-chips-grid" id="tracker-stage-chips">
+            <div class="stage-chip pending" id="stage-chip-transcript">
+              <span class="stage-icon">🎙️</span>
+              <span class="stage-name">Transcript</span>
+              <span class="stage-status-badge" id="badge-transcript">Waiting</span>
+            </div>
+            <div class="stage-chip pending" id="stage-chip-tasks">
+              <span class="stage-icon">✅</span>
+              <span class="stage-name">Action Items</span>
+              <span class="stage-status-badge" id="badge-tasks">Waiting</span>
+            </div>
+            <div class="stage-chip pending" id="stage-chip-decisions">
+              <span class="stage-icon">⚖️</span>
+              <span class="stage-name">Decisions</span>
+              <span class="stage-status-badge" id="badge-decisions">Waiting</span>
+            </div>
+            <div class="stage-chip pending" id="stage-chip-facts">
+              <span class="stage-icon">💡</span>
+              <span class="stage-name">Facts</span>
+              <span class="stage-status-badge" id="badge-facts">Waiting</span>
+            </div>
+            <div class="stage-chip pending" id="stage-chip-summary">
+              <span class="stage-icon">📋</span>
+              <span class="stage-name">Summary</span>
+              <span class="stage-status-badge" id="badge-summary">Waiting</span>
+            </div>
+            <div class="stage-chip pending" id="stage-chip-memory">
+              <span class="stage-icon">🧠</span>
+              <span class="stage-name">Memory Graph</span>
+              <span class="stage-status-badge" id="badge-memory">Waiting</span>
             </div>
           </div>
         </div>
@@ -250,6 +315,15 @@
           </svg>
           Server File
         </button>
+        <button type="button" class="source-tab" data-source="source-transcript">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+            <polyline points="14 2 14 8 20 8"/>
+            <line x1="16" y1="13" x2="8" y2="13"/>
+            <line x1="16" y1="17" x2="8" y2="17"/>
+          </svg>
+          Paste Transcript
+        </button>
       </div>
 
       <form id="ingest-form">
@@ -310,6 +384,26 @@
           </div>
         </div>
 
+        <!-- 5. Paste Transcript Pane -->
+        <div class="source-pane" id="source-transcript">
+          <div class="form-group">
+            <div class="transcript-pane-header">
+              <label for="ingest-transcript-text">Direct Transcript Input (STT Bypass):</label>
+              <button type="button" class="btn btn-secondary btn-sm" id="btn-paste-sample-transcript">
+                Paste Sample Transcript
+              </button>
+            </div>
+            <textarea id="ingest-transcript-text" rows="8" placeholder="Paste your conversation transcript here...&#10;&#10;e.g.&#10;Sarah: Let's finalize the Q4 roadmap by next Monday.&#10;Alex: I've completed the database migration and verified tests.&#10;David: I will review the API security checklist by Friday 5 PM."></textarea>
+            <div class="transcript-hints">
+              <span class="badge-hint">Dialogue: Speaker: Text</span>
+              <span class="badge-hint">Timestamps: [00:15] Speaker: Text</span>
+              <span class="badge-hint">Subtitles: SRT / WebVTT</span>
+              <span class="badge-hint">JSON Turn Array</span>
+            </div>
+            <small style="margin-top: 6px; display: block; color: var(--text-muted);">Directly feeds the Main Analyzer layer for speaker attribution, facts, decisions, action items, and summaries without audio STT.</small>
+          </div>
+        </div>
+
         <!-- Common Options -->
         <div class="form-group" style="margin-top: 16px;">
           <label for="ingest-session-title">Session / Meeting Title:</label>
@@ -317,11 +411,15 @@
         </div>
 
         <div class="form-group">
-          <label for="ingest-provider-mode">Inference Mode:</label>
+          <label for="ingest-provider-mode">Inference Mode / AI Engine:</label>
           <select id="ingest-provider-mode">
+            <option value="gemini">Google Gemini Mode (Multimodal STT + Gemini 2.0 Flash)</option>
             <option value="openai">OpenAI Mode (Whisper STT + GPT-4o)</option>
             <option value="mock">Mock Mode (Fast, offline test)</option>
           </select>
+          <small id="provider-mode-hint" style="color: var(--text-muted); font-size: 0.75rem; margin-top: 4px; display: block;">
+            Processes spoken audio clips directly using Gemini native multimodal audio + text extraction.
+          </small>
         </div>
 
         <div class="modal-actions">

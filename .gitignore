@@ -45,12 +45,12 @@ venv.bak/
 *.ogg
 *.aac
 *.opus
-data/
-datasets/
-recordings/
-clips/
-storage/
-temp_audio/
+/data/
+/datasets/
+/recordings/
+/clips/
+/storage/
+/temp_audio/
 
 # Machine Learning & AI Models
 *.pt
@@ -59,9 +59,9 @@ temp_audio/
 *.onnx
 *.safetensors
 *.ckpt
-models/
-checkpoints/
-weights/
+/models/
+/checkpoints/
+/weights/
 
 # Databases & Vector Stores
 *.sqlite3
