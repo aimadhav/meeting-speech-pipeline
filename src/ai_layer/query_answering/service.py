@@ -34,8 +34,26 @@ class UserQueryService:
             ]
 
         intent = self._intent_analyzer.analyze_intent(query)
-        turn_snippets = self._retriever.retrieve_relevant_turns(intent, transcripts)
-        insight_snippets = self._retriever.retrieve_relevant_insights(intent, reports)
-        combined = (insight_snippets + turn_snippets)[: self._top_k]
+        turn_snippets = self._retriever.retrieve_relevant_turns(
+            intent, transcripts, query_text=query.query_text
+        )
+        insight_snippets = self._retriever.retrieve_relevant_insights(
+            intent, reports, query_text=query.query_text
+        )
+        
+        # Combine all candidates and sort strictly by relevance score descending
+        all_snippets = turn_snippets + insight_snippets
+        all_snippets.sort(key=lambda item: item.relevance_score, reverse=True)
+
+        # Deduplicate identical or near-identical snippets
+        seen_texts: set[str] = set()
+        deduped: list[RetrievedSnippet] = []
+        for s in all_snippets:
+            norm_content = " ".join(s.content.lower().split())
+            if norm_content not in seen_texts:
+                seen_texts.add(norm_content)
+                deduped.append(s)
+
+        combined = deduped[: self._top_k]
         citations = self._citation_resolver.resolve_citations(combined)
         return self._answer_synthesizer.synthesize_answer(query, combined, citations)

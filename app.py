@@ -8,12 +8,22 @@ exploring extracted action items & decisions, and asking AI questions with citat
 
 import json
 import os
+import re
 import sys
 import threading
 import urllib.parse
 from datetime import UTC, datetime
-from http.server import HTTPServer, SimpleHTTPRequestHandler
+from http.server import HTTPServer, SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import Any
+
+# Auto-switch to project .venv if executed with system python without activated venv
+if sys.prefix == getattr(sys, "base_prefix", sys.prefix):
+    _project_root = Path(__file__).resolve().parent
+    _venv_py = _project_root / ".venv" / ("Scripts" if os.name == "nt" else "bin") / ("python.exe" if os.name == "nt" else "python")
+    if _venv_py.exists() and Path(sys.executable).resolve() != _venv_py.resolve():
+        import subprocess
+        sys.exit(subprocess.call([str(_venv_py)] + sys.argv))
 
 # Add src to sys.path
 sys.path.insert(0, str(Path(__file__).parent / "src"))
@@ -63,6 +73,8 @@ class AudioFileAppHandler(SimpleHTTPRequestHandler):
             return self._handle_get_status()
         if path == "/api/sessions":
             return self._handle_get_sessions()
+        if path == "/api/memory-graph":
+            return self._handle_get_memory_graph()
         if path.startswith("/api/sessions/"):
             session_id = path.replace("/api/sessions/", "").strip()
             return self._handle_get_session_details(session_id)
@@ -138,17 +150,18 @@ class AudioFileAppHandler(SimpleHTTPRequestHandler):
     def _handle_get_sessions(self) -> None:
         config = load_config(CONFIG_PATH)
         repo = create_repository(config)
-        session_ids = repo.list_session_ids(WORKSPACE_ID)
+        session_summaries = repo.list_sessions_summary(WORKSPACE_ID)
         out = []
-        for sid in reversed(session_ids):
+        for s in session_summaries:
+            sid = s["session_id"]
             transcript = repo.load_verified_transcript(sid)
             report = repo.load_analysis_report(sid)
-            status_info = repo.load_session_status(sid)
             out.append({
                 "session_id": sid,
-                "title": sid.replace("sess_", "Session ").replace("_", " "),
-                "status": status_info.get("status", "completed"),
-                "progress": status_info.get("progress", {}),
+                "title": s["title"],
+                "recorded_at": s["recorded_at"],
+                "status": s["status"],
+                "progress": s["progress"],
                 "turn_count": len(transcript.turns) if transcript else 0,
                 "fact_count": len(report.facts) if report else 0,
                 "task_count": len(report.action_items) if report else 0,
@@ -158,10 +171,15 @@ class AudioFileAppHandler(SimpleHTTPRequestHandler):
     def _handle_get_session_details(self, session_id: str) -> None:
         config = load_config(CONFIG_PATH)
         repo = create_repository(config)
+        meta = repo.load_session_metadata(session_id)
         transcript = repo.load_verified_transcript(session_id)
         report = repo.load_analysis_report(session_id)
         stored_summary = repo.load_session_summary(session_id)
         status_info = repo.load_session_status(session_id)
+
+        session_title = (meta.get("title") if meta else None) or session_id.replace("sess_", "Session ").replace("_", " ")
+        recorded_at = (meta.get("recorded_at") if meta else None) or datetime.now(UTC).isoformat()
+        current_status = (meta.get("status") if meta else None) or status_info.get("status", "completed")
 
         turns = []
         if transcript:
@@ -169,6 +187,7 @@ class AudioFileAppHandler(SimpleHTTPRequestHandler):
                 turns.append({
                     "turn_id": t.turn_id,
                     "speaker_name": t.speaker_name,
+                    "speaker": t.speaker_name,
                     "speaker_id": t.speaker_id,
                     "start_ts": t.time_range.start_time_seconds,
                     "end_ts": t.time_range.end_time_seconds,
@@ -182,16 +201,23 @@ class AudioFileAppHandler(SimpleHTTPRequestHandler):
             for f in report.facts:
                 facts.append({"fact_id": f.fact_id, "statement": f.statement})
             for d in report.decisions:
-                decisions.append({"decision_id": d.decision_id, "decision": d.decision, "agreed_by": d.agreed_by})
+                decisions.append({
+                    "decision_id": d.decision_id,
+                    "decision": d.decision,
+                    "content": d.decision,
+                    "agreed_by": d.agreed_by,
+                })
             for a in report.action_items:
                 action_items.append({
                     "task_id": a.task_id,
                     "task_description": a.task_description,
+                    "task": a.task_description,
                     "assignee_name": a.assignee_name,
+                    "assignee": a.assignee_name,
                     "deadline": a.deadline,
+                    "due_date": a.deadline,
                 })
 
-        current_status = status_info.get("status", "completed")
         if stored_summary:
             summary_dict = {
                 "overview": stored_summary.overview,
@@ -204,21 +230,66 @@ class AudioFileAppHandler(SimpleHTTPRequestHandler):
             }
         else:
             summary_dict = {
-                "overview": f"Session intelligence for {session_id}.",
+                "overview": f"Session intelligence for {session_title}.",
                 "discussion_highlights": [t["text"] for t in turns[:6]] if turns else [],
             }
 
         self._send_json({
             "session_id": session_id,
-            "title": session_id.replace("sess_", "Session ").replace("_", " "),
+            "title": session_title,
             "status": current_status,
             "progress": status_info.get("progress", {}),
-            "recorded_at": datetime.now(UTC).isoformat(),
+            "recorded_at": recorded_at,
             "transcript": turns,
             "facts": facts,
             "decisions": decisions,
             "action_items": action_items,
             "summary": summary_dict,
+        })
+
+    def _handle_get_memory_graph(self) -> None:
+        config = load_config(CONFIG_PATH)
+        repo = create_repository(config)
+        ks = repo.load_knowledge_store(WORKSPACE_ID)
+        records_out = [
+            {
+                "record_id": r.record_id,
+                "record_type": r.record_type,
+                "statement": r.statement,
+                "session_id": r.session_id,
+                "status": r.status,
+                "related_record_ids": r.related_record_ids,
+            }
+            for r in ks.records
+        ]
+        log_out = [
+            {
+                "entry_id": l.entry_id,
+                "record_id": l.record_id,
+                "action": l.action,
+                "session_id": l.session_id,
+                "details": l.details,
+            }
+            for l in ks.change_log
+        ]
+        rels_out = [
+            {
+                "relationship_id": rel.relationship_id,
+                "source_record_id": rel.source_record_id,
+                "target_record_id": rel.target_record_id,
+                "relationship_type": rel.relationship_type,
+                "rationale": rel.rationale,
+            }
+            for rel in ks.relationships
+        ]
+        self._send_json({
+            "workspace_id": WORKSPACE_ID,
+            "records": records_out,
+            "change_log": log_out,
+            "relationships": rels_out,
+            "relations": rels_out,
+            "total_records": len(records_out),
+            "total_relations": len(rels_out),
         })
 
     def _handle_generate_sample(self) -> None:
@@ -240,6 +311,7 @@ class AudioFileAppHandler(SimpleHTTPRequestHandler):
         audio_path: Path,
         session_title: str | None = None,
         mode: str | None = None,
+        sync: bool = False,
     ) -> dict:
         if mode:
             os.environ["AI_LAYER_MODE"] = mode
@@ -271,48 +343,63 @@ class AudioFileAppHandler(SimpleHTTPRequestHandler):
             SpeakerProfile(speaker_id="spk_david", canonical_name="David", aliases=["Dave"]),
         ]
 
+        def _run_audio_pipeline() -> Any:
+            clips: list[AudioClip] = []
+            if audio_path.suffix.lower() == ".wav":
+                try:
+                    segmenter = AudioSegmenter()
+                    clips = segmenter.segment_wav(
+                        wav_path=audio_path,
+                        output_dir=Path("data/clips"),
+                        session_id=session_id,
+                    )
+                except Exception:
+                    clips = []
+
+            if not clips:
+                stt = create_stt_provider(config)
+                segments = stt.transcribe_file_segments(str(audio_path))
+                speaker_idx = 1
+                for idx, seg in enumerate(segments, start=1):
+                    clip_id = f"clip_{session_id}_{idx:03d}"
+                    spk = seg.get("speaker_id") or f"Speaker_{speaker_idx}"
+                    speaker_idx = (speaker_idx % 3) + 1
+                    clips.append(
+                        AudioClip(
+                            clip_id=clip_id,
+                            audio_path=str(audio_path),
+                            preliminary_speaker_id=spk,
+                            time_range=TimeRange(
+                                start_time_seconds=float(seg.get("start", 0.0)),
+                                end_time_seconds=float(seg.get("end", 0.0)),
+                            ),
+                        )
+                    )
+
+            orchestrator = AILayerOrchestrator.from_config_file(CONFIG_PATH, enable_storage=True)
+            return orchestrator.process_audio_session(
+                session_metadata=session_metadata,
+                clips=clips,
+                known_speakers=known_speakers,
+                workspace_id=WORKSPACE_ID,
+                audio_path=str(audio_path),
+            )
+
+        if sync:
+            result = _run_audio_pipeline()
+            return {
+                "status": "success",
+                "session_id": session_id,
+                "title": title,
+                "turns_count": len(result.verified_transcript.turns),
+                "facts_count": len(result.analysis_report.facts),
+                "decisions_count": len(result.analysis_report.decisions),
+                "tasks_count": len(result.analysis_report.action_items),
+            }
+
         def _bg_audio_worker():
             try:
-                clips: list[AudioClip] = []
-                if audio_path.suffix.lower() == ".wav":
-                    try:
-                        segmenter = AudioSegmenter()
-                        clips = segmenter.segment_wav(
-                            wav_path=audio_path,
-                            output_dir=Path("data/clips"),
-                            session_id=session_id,
-                        )
-                    except Exception:
-                        clips = []
-
-                if not clips:
-                    stt = create_stt_provider(config)
-                    segments = stt.transcribe_file_segments(str(audio_path))
-                    speaker_idx = 1
-                    for idx, seg in enumerate(segments, start=1):
-                        clip_id = f"clip_{session_id}_{idx:03d}"
-                        spk = seg.get("speaker_id") or f"Speaker_{speaker_idx}"
-                        speaker_idx = (speaker_idx % 3) + 1
-                        clips.append(
-                            AudioClip(
-                                clip_id=clip_id,
-                                audio_path=str(audio_path),
-                                preliminary_speaker_id=spk,
-                                time_range=TimeRange(
-                                    start_time_seconds=float(seg.get("start", 0.0)),
-                                    end_time_seconds=float(seg.get("end", 0.0)),
-                                ),
-                            )
-                        )
-
-                orchestrator = AILayerOrchestrator.from_config_file(CONFIG_PATH, enable_storage=True)
-                orchestrator.process_audio_session(
-                    session_metadata=session_metadata,
-                    clips=clips,
-                    known_speakers=known_speakers,
-                    workspace_id=WORKSPACE_ID,
-                    audio_path=str(audio_path),
-                )
+                _run_audio_pipeline()
             except Exception as exc:
                 print(f"[!] Background audio processing failed for {session_id}: {exc}")
                 repo.update_session_status(session_id, "failed", {"error": str(exc)})
@@ -336,6 +423,7 @@ class AudioFileAppHandler(SimpleHTTPRequestHandler):
             audio_path=audio_path,
             session_title=payload.get("title"),
             mode=payload.get("mode"),
+            sync=bool(payload.get("sync", False)),
         )
         self._send_json(res)
 
@@ -365,6 +453,7 @@ class AudioFileAppHandler(SimpleHTTPRequestHandler):
             audio_path=target_path,
             session_title=payload.get("title") or f"Uploaded {safe_name}",
             mode=payload.get("mode"),
+            sync=bool(payload.get("sync", False)),
         )
         self._send_json(res)
 
@@ -399,6 +488,7 @@ class AudioFileAppHandler(SimpleHTTPRequestHandler):
             audio_path=target_path,
             session_title=payload.get("title") or f"Fetched Audio: {target_path.name}",
             mode=payload.get("mode"),
+            sync=bool(payload.get("sync", False)),
         )
         self._send_json(res)
 
@@ -430,7 +520,22 @@ class AudioFileAppHandler(SimpleHTTPRequestHandler):
             known_speakers=known_speakers,
         )
 
-        participants = list({turn.speaker_name for turn in verified_transcript.turns})
+        # Collect dynamically discovered speakers from the parsed transcript
+        for turn in verified_transcript.turns:
+            spk_name = turn.speaker_name
+            if spk_name and not any(k.canonical_name.lower() == spk_name.lower() for k in known_speakers):
+                normalized_id = re.sub(r"[^a-zA-Z0-9_]", "", spk_name.lower().replace(" ", "_"))
+                spk_id = f"spk_{normalized_id}" if normalized_id else f"spk_{len(known_speakers)+1}"
+                known_speakers.append(
+                    SpeakerProfile(
+                        speaker_id=spk_id,
+                        canonical_name=spk_name,
+                        aliases=[spk_name],
+                        base_confidence=0.9,
+                    )
+                )
+
+        participants = list(dict.fromkeys(turn.speaker_name for turn in verified_transcript.turns if turn.speaker_name))
         session_metadata = SessionMetadata(
             session_id=session_id,
             session_title=session_title,
@@ -440,6 +545,10 @@ class AudioFileAppHandler(SimpleHTTPRequestHandler):
 
         config = load_config(CONFIG_PATH)
         repo = create_repository(config)
+        try:
+            repo.upsert_speakers(known_speakers)
+        except Exception as exc:
+            print(f"[!] Warning: Speaker upsert failed: {exc}")
 
         # 2. Immediately persist initial session record AND parsed transcript turns in database
         repo.save_session_metadata(
@@ -454,6 +563,25 @@ class AudioFileAppHandler(SimpleHTTPRequestHandler):
             },
         )
         repo.save_transcript(session_id, verified_transcript)
+
+        if bool(payload.get("sync", False)):
+            orchestrator = AILayerOrchestrator.from_config_file(CONFIG_PATH, enable_storage=True)
+            res = orchestrator.analyze_transcript(
+                transcript_input=verified_transcript,
+                session_metadata=session_metadata,
+                known_speakers=known_speakers,
+                workspace_id=workspace_id,
+            )
+            self._send_json({
+                "status": "success",
+                "session_id": session_id,
+                "title": session_title,
+                "turn_count": len(verified_transcript.turns),
+                "facts_count": len(res.analysis_report.facts),
+                "decisions_count": len(res.analysis_report.decisions),
+                "tasks_count": len(res.analysis_report.action_items),
+            })
+            return
 
         def _bg_transcript_worker():
             try:
@@ -481,24 +609,54 @@ class AudioFileAppHandler(SimpleHTTPRequestHandler):
     def _handle_query(self, payload: dict) -> None:
         query_text = payload.get("query", "")
         session_id = payload.get("session_id")
+        scope = payload.get("scope", "current")
+        if scope == "workspace" or session_id in ("all", "*", "", None):
+            session_id = None
 
-        orchestrator = AILayerOrchestrator.from_config_file(CONFIG_PATH, enable_storage=True)
-        answer = orchestrator.query_workspace(
-            query_text=query_text,
-            workspace_id=WORKSPACE_ID,
-            target_session_id=session_id,
-        )
+        mode = payload.get("mode")
+        if mode:
+            os.environ["AI_LAYER_MODE"] = mode
+
+        try:
+            orchestrator = AILayerOrchestrator.from_config_file(CONFIG_PATH, enable_storage=True)
+            answer = orchestrator.query_workspace(
+                query_text=query_text,
+                workspace_id=WORKSPACE_ID,
+                target_session_id=session_id,
+            )
+        except Exception as exc:
+            print(f"[!] Warning: Live query generation exception: {exc}")
+            # Graceful degradation: Answer via local retrieval & grounding
+            old_mode = os.environ.get("AI_LAYER_MODE")
+            os.environ["AI_LAYER_MODE"] = "mock"
+            try:
+                fallback_orchestrator = AILayerOrchestrator.from_config_file(CONFIG_PATH, enable_storage=True)
+                answer = fallback_orchestrator.query_workspace(
+                    query_text=query_text,
+                    workspace_id=WORKSPACE_ID,
+                    target_session_id=session_id,
+                )
+            finally:
+                if old_mode:
+                    os.environ["AI_LAYER_MODE"] = old_mode
+                else:
+                    os.environ.pop("AI_LAYER_MODE", None)
 
         citations = []
         for c in answer.citations:
             citations.append({
                 "speaker_name": c.speaker_name,
+                "speaker": c.speaker_name,
                 "timestamp_str": c.timestamp_str,
                 "verbatim_quote": c.verbatim_quote,
+                "quote": c.verbatim_quote,
+                "session_id": getattr(c, "session_id", ""),
+                "session_title": getattr(c, "session_title", ""),
             })
 
         self._send_json({
             "answer_text": answer.answer_text,
+            "answer": answer.answer_text,
             "citations": citations,
             "is_found": answer.is_found,
         })
@@ -506,7 +664,7 @@ class AudioFileAppHandler(SimpleHTTPRequestHandler):
 
 def run_server(port: int = 5000) -> None:
     server_address = ("127.0.0.1", port)
-    httpd = HTTPServer(server_address, AudioFileAppHandler)
+    httpd = ThreadingHTTPServer(server_address, AudioFileAppHandler)
     print("=" * 80)
     print(f"  AUDIO FILE PLATFORM - WEB APPLICATION SERVER RUNNING")
     print("=" * 80)

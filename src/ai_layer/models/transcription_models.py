@@ -34,3 +34,90 @@ class STTTranscriptOutput:
     session_id: str
     turns: list[StitchedTurn] = field(default_factory=list)
     raw_utterances: list[RawUtterance] = field(default_factory=list)
+
+
+@dataclass
+class AudioClipSegment:
+    """Acoustic segment produced by the DSP layer conforming to Contract 1."""
+
+    segment_id: str
+    clip_path: str
+    start_time: float
+    end_time: float
+    preliminary_speaker_id: str = "SPK_UNKNOWN"
+    acoustic_confidence: float = 1.0
+    is_overlap_separated: bool = False
+    voice_embedding: list[float] = field(default_factory=list)
+
+
+@dataclass
+class AudioClipPayload:
+    """Canonical Contract 1: DSP Layer ➔ AI Layer."""
+
+    session_id: str
+    source_audio_path: str
+    sample_rate: int = 16000
+    channels: int = 1
+    duration_seconds: float = 0.0
+    segments: list[AudioClipSegment] = field(default_factory=list)
+
+    def to_audio_clips(self) -> list[AudioClip]:
+        """Converts Contract 1 segments to internal AudioClip instances."""
+        return [
+            AudioClip(
+                clip_id=seg.segment_id,
+                audio_path=seg.clip_path,
+                preliminary_speaker_id=seg.preliminary_speaker_id,
+                time_range=TimeRange(
+                    start_time_seconds=seg.start_time,
+                    end_time_seconds=seg.end_time,
+                ),
+            )
+            for seg in self.segments
+        ]
+
+    @classmethod
+    def from_dict(cls, data: dict) -> "AudioClipPayload":
+        segments = [
+            AudioClipSegment(
+                segment_id=s.get("segment_id", f"seg_{i:03d}"),
+                clip_path=s.get("clip_path", ""),
+                start_time=float(s.get("start_time", 0.0)),
+                end_time=float(s.get("end_time", 0.0)),
+                preliminary_speaker_id=s.get("preliminary_speaker_id", "SPK_UNKNOWN"),
+                acoustic_confidence=float(s.get("acoustic_confidence", 1.0)),
+                is_overlap_separated=bool(s.get("is_overlap_separated", False)),
+                voice_embedding=s.get("voice_embedding", []),
+            )
+            for i, s in enumerate(data.get("segments", []))
+        ]
+        return cls(
+            session_id=data.get("session_id", ""),
+            source_audio_path=data.get("source_audio_path", ""),
+            sample_rate=int(data.get("sample_rate", 16000)),
+            channels=int(data.get("channels", 1)),
+            duration_seconds=float(data.get("duration_seconds", 0.0)),
+            segments=segments,
+        )
+
+    def to_dict(self) -> dict:
+        return {
+            "session_id": self.session_id,
+            "source_audio_path": self.source_audio_path,
+            "sample_rate": self.sample_rate,
+            "channels": self.channels,
+            "duration_seconds": self.duration_seconds,
+            "segments": [
+                {
+                    "segment_id": s.segment_id,
+                    "clip_path": s.clip_path,
+                    "start_time": s.start_time,
+                    "end_time": s.end_time,
+                    "preliminary_speaker_id": s.preliminary_speaker_id,
+                    "acoustic_confidence": s.acoustic_confidence,
+                    "is_overlap_separated": s.is_overlap_separated,
+                    "voice_embedding": s.voice_embedding,
+                }
+                for s in self.segments
+            ],
+        }

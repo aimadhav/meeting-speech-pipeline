@@ -58,9 +58,14 @@ class TranscriptParser:
     TIMESTAMP_SINGLE_REGEX = re.compile(
         r"^[\[\(](\d{1,2}:\d{2}(?::\d{2})?(?:[\.,]\d+)?)[\]\)]"
     )
-    # Matches speaker: text line e.g. "Sarah: Hi all" or "Speaker 1 (00:05): Hi all"
+    TS_PREFIX_REGEX = re.compile(
+        r"^[\[\(]?(\d{1,2}:\d{2}(?::\d{2})?(?:[\.,]\d+)?)\s*(?:-|-->|to)\s*(\d{1,2}:\d{2}(?::\d{2})?(?:[\.,]\d+)?)[\]\)]?\s*"
+    )
+    TS_SINGLE_REGEX = re.compile(r"^[\[\(](\d{1,2}:\d{2}(?::\d{2})?(?:[\.,]\d+)?)[\]\)]\s*")
+
+    # Matches speaker: text line e.g. "Sarah: Hi all" or "**Sarah:** Hi all" or "Speaker 1 (00:05): Hi all"
     SPEAKER_LINE_REGEX = re.compile(
-        r"^(?:[\-\*]\s*)?(?:[\[\(][\d:\.\s\->,]+[\]\)]\s*)?([A-Za-z0-9_\s\.\-]{1,40}?)(?:\s*[\[\(][\d:\.\s\->,]+[\]\)])?\s*:\s*(.+)$"
+        r"^(?:[\-\*]\s*)?(?:[\[\(][\d:\.\s\->,]+[\]\)]\s*)?(?:\*\*|__|\*|\[|\()?\s*([A-Za-z0-9_\s\.\-]{1,40}?)\s*(?:\([^\)]+\)|\[[^\]]+\])?(?::(?:\*\*|__|\*|\]|\))|(?:\*\*|__|\*|\]|\))\s*:\s*|\s*:\s*)(.+)$"
     )
     # Matches bracketed speaker e.g. "[Sarah] Hello" or "(Sarah): Hello"
     BRACKET_SPEAKER_REGEX = re.compile(
@@ -70,6 +75,94 @@ class TranscriptParser:
     DASH_SPEAKER_REGEX = re.compile(
         r"^([A-Za-z0-9_\s\.\-]{1,30}?)\s+(?:-|–|—)\s+(.+)$"
     )
+
+    NON_SPEAKER_WORDS = {
+        "note", "notes", "summary", "summaries", "transcript", "transcripts",
+        "example", "examples", "conversation", "conversations", "output",
+        "context", "here", "sure", "topic", "session", "explanation",
+        "conclusion", "agenda", "action item", "action items", "decision", "decisions",
+        "fact", "facts", "highlight", "highlights", "single conversation among four people",
+        "single conversation", "four people", "dialogue", "meeting", "sync",
+        "http", "https", "url", "step", "steps", "question", "answer",
+        "important", "warning", "caution", "tip", "tips", "edit", "update",
+        "ps", "p.s.", "q", "a", "reason", "result", "results", "definition",
+        "method", "methods", "source", "reference", "references", "see",
+        "notice", "recall", "remember", "fyi", "todo", "action", "task",
+        "discussion", "chat", "script", "prompt", "assistant", "ai", "overview",
+        "input", "reply", "record", "recording", "call", "audio", "video", "interview",
+    }
+
+    # Matches inline or formatted speaker headers: **Speaker:** or Speaker: or [Speaker]:
+    SPEAKER_CANDIDATE_REGEX = re.compile(
+        r"(?:^|\n|(?<=[.!?])\s+|(?<=:)\s+|\s+(?=(?:\*\*|__|\*|\[|\()))"
+        r"(?:([\[\(][\d:\.\s\->,]+[\]\)])\s*)?"
+        r"(?:"
+            r"(?:\*\*|__|\*|\[|\()\s*([A-Za-z0-9_\. ]{1,25}?)\s*(?::(?:\*\*|__|\*|\]|\))|(?:\*\*|__|\*|\]|\))\s*:)"
+            r"|"
+            r"([A-Z][a-zA-Z0-9_\.]*(?:\s+[A-Z0-9][a-zA-Z0-9_\.]*){0,2})\s*:"
+        r")\s+"
+    )
+
+    def _parse_inline_or_formatted_dialogue(self, text: str) -> list[ParsedTurnRaw] | None:
+        """Parses inline, markdown-bold, or multi-speaker dialogue within paragraphs or single lines."""
+        if "-->" in text:
+            return None  # Let SRT subtitle parser handle it
+
+        matches = list(self.SPEAKER_CANDIDATE_REGEX.finditer(text))
+        filtered: list[re.Match] = []
+        for m in matches:
+            raw_name = m.group(2) or m.group(3) or ""
+            name = raw_name.strip().strip("*_[]():")
+            name_lower = name.lower()
+            if name_lower not in self.NON_SPEAKER_WORDS and 1 <= len(name.split()) <= 4:
+                if not any(
+                    stop in name_lower
+                    for stop in [
+                        "here is", "talks to", "everyone", "conversation",
+                        "four people", "discussion between", "dialogue between",
+                        "speaking with", "meeting notes", "transcript of"
+                    ]
+                ):
+                    filtered.append(m)
+
+        if not filtered:
+            return None
+
+        # If only 1 match at very start and text has multiple lines, allow line-based parser to process
+        if len(filtered) < 2 and filtered[0].start() == 0 and "\n" in text:
+            return None
+
+        raw_turns: list[ParsedTurnRaw] = []
+        for i in range(len(filtered)):
+            m = filtered[i]
+            speaker = (m.group(2) or m.group(3) or "Speaker").strip().strip("*_[]():")
+            ts_str = m.group(1)
+            start_ts, end_ts = None, None
+            if ts_str:
+                ts_str_clean = ts_str.strip()
+                r_m = self.TS_PREFIX_REGEX.match(ts_str_clean)
+                if r_m:
+                    start_ts = _timestamp_to_seconds(r_m.group(1))
+                    end_ts = _timestamp_to_seconds(r_m.group(2))
+                else:
+                    s_m = self.TS_SINGLE_REGEX.match(ts_str_clean)
+                    if s_m:
+                        start_ts = _timestamp_to_seconds(s_m.group(1))
+
+            start_pos = m.end()
+            end_pos = filtered[i + 1].start() if i + 1 < len(filtered) else len(text)
+            t_text = text[start_pos:end_pos].strip().lstrip(": \t")
+            if t_text:
+                raw_turns.append(
+                    ParsedTurnRaw(
+                        speaker_name=speaker,
+                        text=t_text,
+                        start_time=start_ts,
+                        end_time=end_ts,
+                    )
+                )
+
+        return raw_turns if raw_turns else None
 
     def parse_to_verified_transcript(
         self,
@@ -82,13 +175,18 @@ class TranscriptParser:
         if not cleaned_text:
             return VerifiedTranscript(session_id=session_id, turns=[])
 
-        # Attempt JSON parsing first
+        # 1. Attempt JSON parsing first
         raw_turns = self._try_parse_json(cleaned_text)
 
-        # If not JSON, attempt line-based / subtitle / plain-text parsing
+        # 2. Attempt inline or formatted dialogue parsing (e.g. **Speaker:**, [Speaker]:, or multiple speakers in one paragraph/block)
+        if not raw_turns:
+            raw_turns = self._parse_inline_or_formatted_dialogue(cleaned_text)
+
+        # 3. If not inline/formatted, attempt line-based / subtitle / plain-text parsing
         if not raw_turns:
             raw_turns = self._parse_line_based(cleaned_text)
 
+        # 4. Fallback to unstructured text
         if not raw_turns:
             raw_turns = self._parse_unstructured_text(cleaned_text)
 
@@ -223,7 +321,7 @@ class TranscriptParser:
             if not spk_match:
                 spk_match = self.DASH_SPEAKER_REGEX.match(line)
             if spk_match:
-                spk_name = spk_match.group(1).strip()
+                spk_name = spk_match.group(1).strip().strip("*_[]():")
                 content = spk_match.group(2).strip()
 
                 start_ts, end_ts = None, None
@@ -259,7 +357,25 @@ class TranscriptParser:
                 pending_time_range = None
                 raw_turns.append(current_turn)
 
-        return raw_turns
+        # Decompose any turns that contain embedded multi-speaker dialogue
+        decomposed: list[ParsedTurnRaw] = []
+        for turn in raw_turns:
+            sub = self._parse_inline_or_formatted_dialogue(turn.text)
+            if sub and len(sub) > 1:
+                decomposed.extend(sub)
+            else:
+                decomposed.append(turn)
+
+        # Drop leading preamble turn if explicit named turns follow
+        if len(decomposed) > 1 and decomposed[0].speaker_name == "Speaker_1":
+            first_text_lower = decomposed[0].text.lower()
+            if any(
+                p in first_text_lower
+                for p in ["here is", "sure.", "sure,", "transcript:", "conversation among", "dialogue:"]
+            ):
+                decomposed.pop(0)
+
+        return decomposed
 
     def _parse_unstructured_text(self, text: str) -> list[ParsedTurnRaw]:
         """Fallback for unstructured text without speaker tags, splitting by paragraphs."""

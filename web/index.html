@@ -192,6 +192,20 @@
             </svg>
             Ask AI (RAG Memory)
           </button>
+          <button class="tab-btn" data-tab="tab-memory" id="btn-tab-memory">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="12" cy="12" r="3"/>
+              <line x1="12" y1="3" x2="12" y2="9"/>
+              <line x1="12" y1="15" x2="12" y2="21"/>
+              <line x1="4.22" y1="4.22" x2="8.46" y2="8.46"/>
+              <line x1="15.54" y1="15.54" x2="19.78" y2="19.78"/>
+              <line x1="3" y1="12" x2="9" y2="12"/>
+              <line x1="15" y1="12" x2="21" y2="12"/>
+              <line x1="4.22" y1="19.78" x2="8.46" y2="15.54"/>
+              <line x1="15.54" y1="8.46" x2="19.78" y2="4.22"/>
+            </svg>
+            Knowledge Graph &amp; Memory
+          </button>
         </nav>
 
         <!-- Tab 1: Verified Transcript -->
@@ -252,11 +266,33 @@
         <!-- Tab 4: Ask AI / RAG Query Answering -->
         <section class="tab-pane" id="tab-ask-ai">
           <div class="chat-container">
+            <div class="chat-scope-bar">
+              <div class="scope-toggle-group">
+                <span class="scope-label">Query Scope:</span>
+                <button type="button" class="scope-btn active" id="btn-scope-current" data-scope="current">
+                  📌 Active Session
+                </button>
+                <button type="button" class="scope-btn" id="btn-scope-workspace" data-scope="workspace">
+                  🌐 All Recorded Meetings
+                </button>
+              </div>
+              <div class="chat-engine-badge" id="chat-engine-badge">
+                AI Engine: <strong id="chat-active-engine">GEMINI</strong>
+              </div>
+            </div>
+
+            <div class="chat-quick-suggestions">
+              <span class="suggestion-pill" data-query="What decisions were agreed upon?">⚖️ Decisions agreed</span>
+              <span class="suggestion-pill" data-query="What are the pending action items, assignees, and deadlines?">✅ Action items &amp; deadlines</span>
+              <span class="suggestion-pill" data-query="What did the team discuss regarding the roadmap and launch?">🚀 Roadmap &amp; launch</span>
+              <span class="suggestion-pill" data-query="What factual statements were confirmed?">💡 Key verified facts</span>
+            </div>
+
             <div class="chat-history" id="chat-history-container">
               <div class="chat-message bot">
                 <div class="chat-avatar">AI</div>
                 <div class="chat-bubble">
-                  <p>Hello! I have full access to the conversational knowledge base. Ask me anything about decisions made, commitments, deadlines, or topics discussed across your meetings.</p>
+                  <p>Hello! I have full access to your conversational knowledge base. Ask me anything about decisions made, commitments, deadlines, or topics discussed across your meetings. Switch the scope above to search just this session or across all historical sessions!</p>
                 </div>
               </div>
             </div>
@@ -271,6 +307,51 @@
                 </svg>
               </button>
             </form>
+          </div>
+        </section>
+
+        <!-- Tab 5: Knowledge Graph & Memory Evolution -->
+        <section class="tab-pane" id="tab-memory">
+          <div class="memory-container">
+            <div class="memory-stats-grid">
+              <div class="memory-stat-card">
+                <div class="stat-number" id="mem-stat-total-records">0</div>
+                <div class="stat-title">Knowledge Records</div>
+              </div>
+              <div class="memory-stat-card">
+                <div class="stat-number" id="mem-stat-active-records">0</div>
+                <div class="stat-title">Active Truths</div>
+              </div>
+              <div class="memory-stat-card">
+                <div class="stat-number" id="mem-stat-superseded">0</div>
+                <div class="stat-title">Superseded / Updated</div>
+              </div>
+              <div class="memory-stat-card">
+                <div class="stat-number" id="mem-stat-relationships">0</div>
+                <div class="stat-title">Graph Edges</div>
+              </div>
+            </div>
+
+            <div class="memory-sections-grid">
+              <div class="memory-section-panel">
+                <div class="column-header">
+                  <h3>🧠 Knowledge Graph Evolution</h3>
+                  <button type="button" class="btn btn-sm btn-ghost" id="btn-refresh-memory">⟳ Refresh</button>
+                </div>
+                <div class="memory-records-list" id="memory-records-container">
+                  <div class="empty-state">Loading knowledge records...</div>
+                </div>
+              </div>
+
+              <div class="memory-section-panel">
+                <div class="column-header">
+                  <h3>📜 Audit &amp; Evolution Change Log</h3>
+                </div>
+                <div class="memory-log-list" id="memory-log-container">
+                  <div class="empty-state">No recorded changes yet.</div>
+                </div>
+              </div>
+            </div>
           </div>
         </section>
       </main>

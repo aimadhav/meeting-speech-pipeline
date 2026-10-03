@@ -17,6 +17,14 @@ import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 
+# Auto-switch to project .venv if executed with system python without activated venv
+if sys.prefix == getattr(sys, "base_prefix", sys.prefix):
+    _project_root = Path(__file__).resolve().parent
+    _venv_py = _project_root / ".venv" / ("Scripts" if os.name == "nt" else "bin") / ("python.exe" if os.name == "nt" else "python")
+    if _venv_py.exists() and Path(sys.executable).resolve() != _venv_py.resolve():
+        import subprocess
+        sys.exit(subprocess.call([str(_venv_py)] + sys.argv))
+
 # Add src to sys.path
 sys.path.insert(0, str(Path(__file__).parent / "src"))
 

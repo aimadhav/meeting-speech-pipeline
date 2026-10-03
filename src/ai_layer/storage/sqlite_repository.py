@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 import json
 import math
 import sqlite3
@@ -16,9 +17,21 @@ from ai_layer.models.analysis_models import (
 from ai_layer.models.base_models import SessionMetadata, TimeRange
 from ai_layer.models.knowledge_models import (
     ChangeLogEntry,
+    ChangeLogPayload,
+    ContentUnitPayload,
+    EdgePayload,
+    KnowledgePayload,
     KnowledgeRecord,
     KnowledgeRelationship,
     KnowledgeStore,
+    UtterancePayload,
+)
+from ai_layer.models.query_models import (
+    ConnectedEdge,
+    ContractRetrievedResult,
+    SearchRequest,
+    SearchResponse,
+    SourceUtteranceInfo,
 )
 from ai_layer.models.speaker_models import (
     SpeakerProfile,
@@ -115,12 +128,48 @@ class SQLiteRepository:
                 )
             """)
             # Migrations for existing databases
+            migrations = [
+                "ALTER TABLE sessions ADD COLUMN participant_ids TEXT DEFAULT '[]'",
+                "ALTER TABLE sessions ADD COLUMN status TEXT DEFAULT 'completed'",
+                "ALTER TABLE sessions ADD COLUMN progress_json TEXT DEFAULT '{}'",
+                "ALTER TABLE session_summaries ADD COLUMN highlights_json TEXT DEFAULT '[]'",
+                "ALTER TABLE session_summaries ADD COLUMN decisions_summary_json TEXT DEFAULT '[]'",
+                "ALTER TABLE session_summaries ADD COLUMN action_items_summary_json TEXT DEFAULT '[]'",
+                "ALTER TABLE speakers ADD COLUMN canonical_name TEXT DEFAULT ''",
+                "ALTER TABLE speakers ADD COLUMN aliases TEXT DEFAULT '[]'",
+                "ALTER TABLE speakers ADD COLUMN base_confidence REAL DEFAULT 0.85",
+            ]
+            for m in migrations:
+                try:
+                    conn.execute(m)
+                except sqlite3.OperationalError:
+                    pass
+
+            # Backfill legacy speaker columns if present
             try:
-                conn.execute("ALTER TABLE sessions ADD COLUMN status TEXT DEFAULT 'completed'")
+                conn.execute(
+                    "UPDATE speakers SET canonical_name = display_name WHERE (canonical_name = '' OR canonical_name IS NULL) AND display_name IS NOT NULL"
+                )
+            except sqlite3.OperationalError:
+                pass
+
+            # Backfill legacy summary columns if present
+            try:
+                conn.execute(
+                    "UPDATE session_summaries SET highlights_json = discussion_highlights WHERE (highlights_json = '[]' OR highlights_json IS NULL) AND discussion_highlights IS NOT NULL"
+                )
             except sqlite3.OperationalError:
                 pass
             try:
-                conn.execute("ALTER TABLE sessions ADD COLUMN progress_json TEXT DEFAULT '{}'")
+                conn.execute(
+                    "UPDATE session_summaries SET decisions_summary_json = decisions_summary WHERE (decisions_summary_json = '[]' OR decisions_summary_json IS NULL) AND decisions_summary IS NOT NULL"
+                )
+            except sqlite3.OperationalError:
+                pass
+            try:
+                conn.execute(
+                    "UPDATE session_summaries SET action_items_summary_json = action_items_summary WHERE (action_items_summary_json = '[]' OR action_items_summary_json IS NULL) AND action_items_summary IS NOT NULL"
+                )
             except sqlite3.OperationalError:
                 pass
             conn.commit()
@@ -203,6 +252,64 @@ class SQLiteRepository:
             except Exception:
                 pass
             return {"status": row["status"] or "completed", "progress": progress}
+
+    def load_session_metadata(self, session_id: str) -> dict[str, Any] | None:
+        """Loads session metadata including title, recorded_at, participants, status, etc."""
+        with self._get_connection() as conn:
+            row = conn.execute(
+                "SELECT session_id, workspace_id, title, recorded_at, participant_ids, project_id, audio_path, status, progress_json FROM sessions WHERE session_id = ?",
+                (session_id,),
+            ).fetchone()
+            if not row:
+                return None
+            try:
+                participants = json.loads(row["participant_ids"] or "[]")
+            except Exception:
+                participants = []
+            try:
+                progress = json.loads(row["progress_json"] or "{}")
+            except Exception:
+                progress = {}
+            return {
+                "session_id": row["session_id"],
+                "workspace_id": row["workspace_id"],
+                "title": row["title"],
+                "recorded_at": row["recorded_at"],
+                "participant_ids": participants,
+                "project_id": row["project_id"],
+                "audio_path": row["audio_path"],
+                "status": row["status"] or "completed",
+                "progress": progress,
+            }
+
+    def list_sessions_summary(self, workspace_id: str | None = None) -> list[dict[str, Any]]:
+        """Lists sessions with metadata, ordered newest first (recorded_at DESC)."""
+        with self._get_connection() as conn:
+            if not workspace_id or workspace_id in ("all", "*", "default"):
+                cursor = conn.execute(
+                    "SELECT session_id, workspace_id, title, recorded_at, status, progress_json FROM sessions ORDER BY recorded_at DESC"
+                )
+            else:
+                cursor = conn.execute(
+                    "SELECT session_id, workspace_id, title, recorded_at, status, progress_json FROM sessions WHERE workspace_id = ? OR workspace_id IN ('ws_engineering', 'ws_default', 'default') ORDER BY recorded_at DESC",
+                    (workspace_id,),
+                )
+            rows = cursor.fetchall()
+            out = []
+            for r in rows:
+                try:
+                    prog = json.loads(r["progress_json"] or "{}")
+                except Exception:
+                    prog = {}
+                out.append({
+                    "session_id": r["session_id"],
+                    "workspace_id": r["workspace_id"],
+                    "title": r["title"] or r["session_id"],
+                    "recorded_at": r["recorded_at"],
+                    "status": r["status"] or "completed",
+                    "progress": prog,
+                })
+            return out
 
     def save_transcript(self, session_id: str, verified_transcript: VerifiedTranscript) -> None:
         """Persists verified transcript turns & reassignments immediately once ready."""
@@ -347,21 +454,40 @@ class SQLiteRepository:
     def save_session_summary(self, session_id: str, summary: SessionSummary) -> None:
         """Persists executive summary and discussion highlights."""
         with self._write_lock, self._get_connection() as conn:
-            conn.execute(
-                """
-                INSERT OR REPLACE INTO session_summaries (
-                    session_id, overview, highlights_json, decisions_summary_json, action_items_summary_json
+            cols = {col[1] for col in conn.execute("PRAGMA table_info(session_summaries)").fetchall()}
+            if "title" in cols:
+                conn.execute(
+                    """
+                    INSERT OR REPLACE INTO session_summaries (
+                        session_id, title, overview, highlights_json, decisions_summary_json, action_items_summary_json
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        session_id,
+                        summary.title or "",
+                        summary.overview,
+                        json.dumps(summary.discussion_highlights),
+                        json.dumps(summary.decisions_summary),
+                        json.dumps(summary.action_items_summary),
+                    ),
                 )
-                VALUES (?, ?, ?, ?, ?)
-                """,
-                (
-                    session_id,
-                    summary.overview,
-                    json.dumps(summary.discussion_highlights),
-                    json.dumps(summary.decisions_summary),
-                    json.dumps(summary.action_items_summary),
-                ),
-            )
+            else:
+                conn.execute(
+                    """
+                    INSERT OR REPLACE INTO session_summaries (
+                        session_id, overview, highlights_json, decisions_summary_json, action_items_summary_json
+                    )
+                    VALUES (?, ?, ?, ?, ?)
+                    """,
+                    (
+                        session_id,
+                        summary.overview,
+                        json.dumps(summary.discussion_highlights),
+                        json.dumps(summary.decisions_summary),
+                        json.dumps(summary.action_items_summary),
+                    ),
+                )
             conn.commit()
 
     def load_session_summary(self, session_id: str) -> SessionSummary | None:
@@ -540,21 +666,40 @@ class SQLiteRepository:
             # 5. Save session summary if present
             if getattr(result, "session_summary", None):
                 summary = result.session_summary
-                conn.execute(
-                    """
-                    INSERT OR REPLACE INTO session_summaries (
-                        session_id, overview, highlights_json, decisions_summary_json, action_items_summary_json
+                summary_cols = {c[1] for c in conn.execute("PRAGMA table_info(session_summaries)").fetchall()}
+                if "title" in summary_cols:
+                    conn.execute(
+                        """
+                        INSERT OR REPLACE INTO session_summaries (
+                            session_id, title, overview, highlights_json, decisions_summary_json, action_items_summary_json
+                        )
+                        VALUES (?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            session_metadata.session_id,
+                            summary.title or session_metadata.session_title,
+                            summary.overview,
+                            json.dumps(summary.discussion_highlights),
+                            json.dumps(summary.decisions_summary),
+                            json.dumps(summary.action_items_summary),
+                        ),
                     )
-                    VALUES (?, ?, ?, ?, ?)
-                    """,
-                    (
-                        session_metadata.session_id,
-                        summary.overview,
-                        json.dumps(summary.discussion_highlights),
-                        json.dumps(summary.decisions_summary),
-                        json.dumps(summary.action_items_summary),
-                    ),
-                )
+                else:
+                    conn.execute(
+                        """
+                        INSERT OR REPLACE INTO session_summaries (
+                            session_id, overview, highlights_json, decisions_summary_json, action_items_summary_json
+                        )
+                        VALUES (?, ?, ?, ?, ?)
+                        """,
+                        (
+                            session_metadata.session_id,
+                            summary.overview,
+                            json.dumps(summary.discussion_highlights),
+                            json.dumps(summary.decisions_summary),
+                            json.dumps(summary.action_items_summary),
+                        ),
+                    )
 
             conn.commit()
 
@@ -607,25 +752,50 @@ class SQLiteRepository:
                 embeddings = [self._embedding_provider.embed_text(t) for t in all_texts]
 
             with self._get_connection() as conn:
+                cols = {c[1] for c in conn.execute("PRAGMA table_info(content_units)").fetchall()}
                 for (unit_id, unit_type, content), emb in zip(all_items, embeddings):
                     if emb:
-                        conn.execute(
-                            """
-                            INSERT OR REPLACE INTO content_units (unit_id, workspace_id, session_id, unit_type, content, embedding_json)
-                            VALUES (?, ?, ?, ?, ?, ?)
-                            """,
-                            (unit_id, workspace_id, session_id, unit_type, content, json.dumps(emb)),
-                        )
+                        if "content_id" in cols:
+                            conn.execute(
+                                """
+                                INSERT OR REPLACE INTO content_units (
+                                    content_id, workspace_id, session_id, type, content, embedding, last_reaffirmed_at
+                                )
+                                VALUES (?, ?, ?, ?, ?, ?, ?)
+                                """,
+                                (
+                                    unit_id,
+                                    workspace_id,
+                                    session_id,
+                                    unit_type,
+                                    content,
+                                    json.dumps(emb),
+                                    datetime.now(timezone.utc).isoformat(),
+                                ),
+                            )
+                        else:
+                            conn.execute(
+                                """
+                                INSERT OR REPLACE INTO content_units (unit_id, workspace_id, session_id, unit_type, content, embedding_json)
+                                VALUES (?, ?, ?, ?, ?, ?)
+                                """,
+                                (unit_id, workspace_id, session_id, unit_type, content, json.dumps(emb)),
+                            )
                 conn.commit()
         except Exception as exc:
             print(f"[!] Warning: Semantic embedding generation skipped ({exc}); continuing session save.")
 
-    def list_session_ids(self, workspace_id: str) -> list[str]:
+    def list_session_ids(self, workspace_id: str | None = None) -> list[str]:
         with self._get_connection() as conn:
-            cursor = conn.execute(
-                "SELECT session_id FROM sessions WHERE workspace_id = ? ORDER BY recorded_at DESC",
-                (workspace_id,),
-            )
+            if not workspace_id or workspace_id in ("all", "*", "default"):
+                cursor = conn.execute(
+                    "SELECT session_id FROM sessions ORDER BY recorded_at DESC"
+                )
+            else:
+                cursor = conn.execute(
+                    "SELECT session_id FROM sessions WHERE workspace_id = ? OR workspace_id IN ('ws_engineering', 'ws_default', 'default') ORDER BY recorded_at DESC",
+                    (workspace_id,),
+                )
             return [row["session_id"] for row in cursor.fetchall()]
 
     def load_verified_transcript(self, session_id: str) -> VerifiedTranscript | None:
@@ -786,10 +956,17 @@ class SQLiteRepository:
 
         query_emb = self._embedding_provider.embed_text(query_text)
         with self._get_connection() as conn:
-            cursor = conn.execute(
-                "SELECT unit_id, session_id, unit_type, content, embedding_json FROM content_units WHERE workspace_id = ?",
-                (workspace_id,),
-            )
+            cols = {c[1] for c in conn.execute("PRAGMA table_info(content_units)").fetchall()}
+            if "content_id" in cols:
+                cursor = conn.execute(
+                    "SELECT content_id AS unit_id, session_id, type AS unit_type, content, embedding AS embedding_json FROM content_units WHERE workspace_id = ?",
+                    (workspace_id,),
+                )
+            else:
+                cursor = conn.execute(
+                    "SELECT unit_id, session_id, unit_type, content, embedding_json FROM content_units WHERE workspace_id = ?",
+                    (workspace_id,),
+                )
             rows = cursor.fetchall()
 
         scored: list[tuple[float, dict]] = []
@@ -812,3 +989,198 @@ class SQLiteRepository:
 
         scored.sort(key=lambda x: x[0], reverse=True)
         return [item[1] for item in scored[:top_k]]
+
+    def export_knowledge_payload(
+        self, session_id: str, workspace_id: str = "default"
+    ) -> KnowledgePayload:
+        """Exports the canonical Contract 2 KnowledgePayload for the Database Layer."""
+        with self._get_connection() as conn:
+            cur = conn.execute(
+                "SELECT session_id, workspace_id, project_id, audio_path, recorded_at FROM sessions WHERE session_id = ?",
+                (session_id,),
+            )
+            s_row = cur.fetchone()
+            session_data = {
+                "session_id": session_id,
+                "workspace_id": s_row["workspace_id"] if s_row else workspace_id,
+                "project_id": s_row["project_id"] if s_row else None,
+                "audio_path": s_row["audio_path"] if s_row else "",
+                "recorded_at": s_row["recorded_at"] if s_row else datetime.now(timezone.utc).isoformat(),
+            }
+
+            utterances: list[UtterancePayload] = []
+            cur = conn.execute("SELECT turns_json FROM transcripts WHERE session_id = ?", (session_id,))
+            t_row = cur.fetchone()
+            if t_row and t_row["turns_json"]:
+                turns = json.loads(t_row["turns_json"])
+                for t in turns:
+                    utterances.append(
+                        UtterancePayload(
+                            utterance_id=t.get("turn_id", f"utt_{len(utterances)+1:03d}"),
+                            session_id=session_id,
+                            speaker_id=t.get("speaker_id", "SPK_UNKNOWN"),
+                            start_ts=float(t.get("start_time", 0.0)),
+                            end_ts=float(t.get("end_time", 0.0)),
+                            raw_text=t.get("spoken_text", ""),
+                            identity_evidence={
+                                "signals": [
+                                    {"type": "speaker_name", "value": t.get("speaker_name", "")},
+                                    {"type": "confidence", "value": float(t.get("confidence", 1.0))},
+                                ]
+                            },
+                        )
+                    )
+
+            content_units: list[ContentUnitPayload] = []
+            cur = conn.execute(
+                "SELECT unit_id, workspace_id, session_id, unit_type, content, embedding_json FROM content_units WHERE session_id = ?",
+                (session_id,),
+            )
+            for cu in cur.fetchall():
+                content_units.append(
+                    ContentUnitPayload(
+                        content_id=cu["unit_id"],
+                        workspace_id=cu["workspace_id"],
+                        project_id=session_data.get("project_id"),
+                        type=cu["unit_type"],
+                        content=cu["content"],
+                        embedding=json.loads(cu["embedding_json"]) if cu["embedding_json"] else [],
+                        status="active",
+                        decay_rate=0.01,
+                        last_reaffirmed_at=session_data["recorded_at"],
+                        source_utterance_ids=[],
+                        source_content_ids=[],
+                    )
+                )
+
+            edges: list[EdgePayload] = []
+            change_logs: list[ChangeLogPayload] = []
+            cur = conn.execute(
+                "SELECT records_json, change_log_json, relationships_json FROM knowledge_stores WHERE workspace_id = ?",
+                (workspace_id,),
+            )
+            ks_row = cur.fetchone()
+            if ks_row:
+                if ks_row["relationships_json"]:
+                    for r in json.loads(ks_row["relationships_json"]):
+                        edges.append(
+                            EdgePayload(
+                                edge_id=r.get("relationship_id", f"edge_{len(edges)+1:03d}"),
+                                from_node=r.get("source_record_id", ""),
+                                to_node=r.get("target_record_id", ""),
+                                relation_type=r.get("relationship_type", "reinforces"),
+                                confidence=1.0,
+                                reasoning=r.get("rationale", ""),
+                            )
+                        )
+                if ks_row["change_log_json"]:
+                    for c in json.loads(ks_row["change_log_json"]):
+                        if c.get("session_id") == session_id:
+                            change_logs.append(
+                                ChangeLogPayload(
+                                    log_id=c.get("entry_id", f"log_{len(change_logs)+1:03d}"),
+                                    entity_type="content_unit",
+                                    entity_id=c.get("record_id", ""),
+                                    field="status",
+                                    old_value=None,
+                                    new_value=c.get("action", "created"),
+                                    confidence=1.0,
+                                    reasoning=c.get("details", ""),
+                                )
+                            )
+
+        return KnowledgePayload(
+            session=session_data,
+            utterances=utterances,
+            content_units=content_units,
+            edges=edges,
+            change_logs=change_logs,
+        )
+
+    def search_contract_rag(self, request: SearchRequest) -> SearchResponse:
+        """Executes hybrid RAG search matching Canonical Contract 3."""
+        if not self._embedding_provider and not request.query_embedding:
+            return SearchResponse()
+
+        query_emb = (
+            request.query_embedding
+            if request.query_embedding
+            else self._embedding_provider.embed_text(request.query_text)  # type: ignore
+        )
+
+        with self._get_connection() as conn:
+            cur = conn.execute(
+                "SELECT unit_id, session_id, workspace_id, unit_type, content, embedding_json FROM content_units WHERE workspace_id = ?",
+                (request.workspace_id,),
+            )
+            rows = cur.fetchall()
+
+            turns_by_session: dict[str, list[dict]] = {}
+            for r in rows:
+                sid = r["session_id"]
+                if sid not in turns_by_session:
+                    t_cur = conn.execute("SELECT turns_json FROM transcripts WHERE session_id = ?", (sid,))
+                    t_row = t_cur.fetchone()
+                    turns_by_session[sid] = json.loads(t_row["turns_json"]) if t_row and t_row["turns_json"] else []
+
+            relationships: list[dict] = []
+            if request.walk_edges:
+                ks_cur = conn.execute(
+                    "SELECT relationships_json FROM knowledge_stores WHERE workspace_id = ?",
+                    (request.workspace_id,),
+                )
+                ks_row = ks_cur.fetchone()
+                if ks_row and ks_row["relationships_json"]:
+                    relationships = json.loads(ks_row["relationships_json"])
+
+        scored: list[ContractRetrievedResult] = []
+        for r in rows:
+            emb = json.loads(r["embedding_json"])
+            dot = sum(a * b for a, b in zip(query_emb, emb))
+            norm_a = math.sqrt(sum(a * a for a in query_emb)) or 1.0
+            norm_b = math.sqrt(sum(b * b for b in emb)) or 1.0
+            sim = dot / (norm_a * norm_b)
+
+            recency = 1.0
+            status_factor = 1.0
+            rank = sim * recency * status_factor
+
+            source_utts: list[SourceUtteranceInfo] = []
+            for t in turns_by_session.get(r["session_id"], [])[:2]:
+                source_utts.append(
+                    SourceUtteranceInfo(
+                        utterance_id=t.get("turn_id", ""),
+                        speaker_name=t.get("speaker_name", "Speaker"),
+                        start_ts=float(t.get("start_time", 0.0)),
+                        end_ts=float(t.get("end_time", 0.0)),
+                        raw_text=t.get("spoken_text", ""),
+                    )
+                )
+
+            connected: list[ConnectedEdge] = []
+            if request.walk_edges:
+                for rel in relationships:
+                    if rel.get("source_record_id") == r["unit_id"]:
+                        connected.append(
+                            ConnectedEdge(
+                                relation_type=rel.get("relationship_type", "relates_to"),
+                                connected_content_id=rel.get("target_record_id", ""),
+                                content=rel.get("rationale", ""),
+                            )
+                        )
+
+            scored.append(
+                ContractRetrievedResult(
+                    content_id=r["unit_id"],
+                    type=r["unit_type"],
+                    content=r["content"],
+                    similarity_score=round(sim, 4),
+                    recency_score=round(recency, 4),
+                    combined_rank_score=round(rank, 4),
+                    source_utterances=source_utts,
+                    connected_edges=connected,
+                )
+            )
+
+        scored.sort(key=lambda x: x.combined_rank_score, reverse=True)
+        return SearchResponse(results=scored[: request.top_k])

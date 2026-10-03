@@ -132,3 +132,79 @@ def test_orchestrator_stt_and_analyzer_separation():
     assert analyzer_result.verified_transcript.turns
     assert analyzer_result.analysis_report.facts
     assert analyzer_result.session_summary.overview
+
+
+def test_transcript_parser_inline_multispeaker_with_preamble():
+    raw_text = (
+        "Sure. Here is a **single conversation among four people**, where everyone talks to each other naturally: "
+        "**Rahul:** Hey guys, today we were learning about classical feature extraction methods, and I found RANSAC and Hough Transform quite interesting. "
+        "**Aman:** Yes, RANSAC is useful when our data contains outliers because it randomly selects points, fits a model, and chooses the model with the maximum number of inliers. "
+        "**Priya:** Exactly, and Hough Transform is also used for detecting geometric structures like lines; instead of directly fitting a line, it uses voting in parameter space. "
+        "**Neha:** That makes sense, and after detecting these structures, we can extract image features and keypoints for applications like object recognition, localization, and motion tracking. "
+        "**Rahul:** We also learned about SIFT, which makes features more robust to changes in scale and rotation. "
+        "**Aman:** Right, and the SIFT descriptor represents a keypoint using a 128-dimensional vector. "
+        "**Priya:** So basically, filtering helps clean the image, RANSAC and Hough help extract geometric information, and SIFT helps us find and match important features. "
+        "**Neha:** Yes, and all four of us can use these techniques to understand how a robot processes images and extracts useful information from them."
+    )
+    parser = TranscriptParser()
+    verified = parser.parse_to_verified_transcript(raw_text, session_id="sess_multi_inline")
+
+    # Must produce 8 distinct turns across the 4 participants
+    assert len(verified.turns) == 8
+    expected_speakers = ["Rahul", "Aman", "Priya", "Neha", "Rahul", "Aman", "Priya", "Neha"]
+    for turn, expected_name in zip(verified.turns, expected_speakers):
+        assert turn.speaker_name == expected_name
+        assert turn.speaker_id == f"spk_{expected_name.lower()}"
+        assert turn.time_range.start_time_seconds < turn.time_range.end_time_seconds
+
+    # Participants should contain all 4 speakers
+    participants = {t.speaker_name for t in verified.turns}
+    assert participants == {"Rahul", "Aman", "Priya", "Neha"}
+
+
+def test_speaker_verification_embedded_dialogue():
+    from ai_layer.common.config_loader import SpeakerVerificationConfig
+    from ai_layer.common.llm_provider import MockLLMProvider
+    from ai_layer.models.base_models import TimeRange
+    from ai_layer.models.transcription_models import StitchedTurn
+    from ai_layer.speaker_verification.service import SpeakerVerificationService
+
+    service = SpeakerVerificationService(
+        llm_provider=MockLLMProvider(),
+        config=SpeakerVerificationConfig(min_confidence_threshold=0.7, boost_per_confirmation=0.15),
+    )
+
+    # Simulate an STT output with a single turn containing dialogue between two speakers
+    stt_output = STTTranscriptOutput(
+        session_id="sess_embedded",
+        turns=[
+            StitchedTurn(
+                turn_id="turn_1",
+                speaker_id="Speaker_1",
+                text="Rahul: Let's discuss feature matching. Aman: I agree, SIFT is very robust.",
+                time_range=TimeRange(start_time_seconds=0.0, end_time_seconds=20.0),
+            )
+        ],
+    )
+
+    verified = service.verify_speakers(stt_output, registered_profiles=[])
+    assert len(verified.turns) == 2
+    assert verified.turns[0].speaker_name == "Rahul"
+    assert verified.turns[1].speaker_name == "Aman"
+    assert verified.turns[0].time_range.start_time_seconds == 0.0
+    assert verified.turns[1].time_range.end_time_seconds <= 20.0
+
+
+def test_transcript_parser_preamble_stripping():
+    text = """
+    Sure, here is the conversation:
+    Rahul: First point discussed.
+    Aman: Second point agreed.
+    """
+    parser = TranscriptParser()
+    verified = parser.parse_to_verified_transcript(text, session_id="sess_preamble")
+
+    assert len(verified.turns) == 2
+    assert verified.turns[0].speaker_name == "Rahul"
+    assert verified.turns[1].speaker_name == "Aman"
+

@@ -53,7 +53,7 @@ class GeminiLLMProvider:
         else:
             if self._config.model_name and "gemini-3" not in self._config.model_name.lower():
                 model_candidates.append(self._config.model_name)
-            for m in ["gemini-2.0-flash", "gemini-1.5-flash", "gemini-2.5-flash"]:
+            for m in ["gemini-flash-latest", "gemini-flash-lite-latest"]:
                 if m not in model_candidates:
                     model_candidates.append(m)
 

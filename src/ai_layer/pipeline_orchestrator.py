@@ -1,3 +1,5 @@
+from typing import Any
+
 from ai_layer.common.config_loader import AILayerConfig, load_config
 from ai_layer.common.llm_provider import LLMProvider
 from ai_layer.common.provider_factory import create_llm_provider, create_stt_provider
@@ -8,13 +10,28 @@ from ai_layer.conversation_analysis.main_analyzer import (
 )
 from ai_layer.conversation_analysis.service import ConversationAnalysisService
 from ai_layer.knowledge_memory.service import KnowledgeMemoryService
-from ai_layer.models.analysis_models import AnalysisReport
+from ai_layer.models.analysis_models import (
+    ActionItem,
+    AnalysisReport,
+    ExtractedDecision,
+    ExtractedFact,
+)
+from datetime import datetime, timezone
 from ai_layer.models.base_models import SessionMetadata
-from ai_layer.models.knowledge_models import KnowledgeStore
-from ai_layer.models.query_models import QueryAnswer, UserQuery
+from ai_layer.models.knowledge_models import KnowledgePayload, KnowledgeStore
+from ai_layer.models.query_models import (
+    QueryAnswer,
+    SearchRequest,
+    SearchResponse,
+    UserQuery,
+)
 from ai_layer.models.speaker_models import SpeakerProfile, VerifiedTranscript
 from ai_layer.models.summary_models import ProjectSummary, SessionSummary
-from ai_layer.models.transcription_models import AudioClip, STTTranscriptOutput
+from ai_layer.models.transcription_models import (
+    AudioClip,
+    AudioClipPayload,
+    STTTranscriptOutput,
+)
 from ai_layer.query_answering.service import UserQueryService
 from ai_layer.speaker_verification.service import SpeakerVerificationService
 from ai_layer.storage.factory import create_repository
@@ -174,7 +191,37 @@ class AILayerOrchestrator:
                 "Expected str, STTTranscriptOutput, or VerifiedTranscript."
             )
 
-        # Step 2: Immediately persist transcript turns & reassignments
+        # Step 2: Ensure participants and speaker profiles are synchronized
+        discovered_speakers = list(known_speakers or [])
+        extracted_names = list(dict.fromkeys(turn.speaker_name for turn in verified_transcript.turns if turn.speaker_name))
+        for name in extracted_names:
+            if not any(k.canonical_name.lower() == name.lower() for k in discovered_speakers):
+                normalized_id = "".join(c for c in name.lower().replace(" ", "_") if c.isalnum() or c == "_")
+                spk_id = f"spk_{normalized_id}" if normalized_id else f"spk_{len(discovered_speakers)+1}"
+                discovered_speakers.append(
+                    SpeakerProfile(
+                        speaker_id=spk_id,
+                        canonical_name=name,
+                        aliases=[name],
+                        base_confidence=0.9,
+                    )
+                )
+
+        if self._repository:
+            try:
+                self._repository.upsert_speakers(discovered_speakers)
+            except Exception as exc:
+                print(f"[!] Warning: Speaker upsert error: {exc}")
+
+        if extracted_names:
+            if not session_metadata.participant_ids or session_metadata.participant_ids == ["Speaker_1"]:
+                session_metadata.participant_ids = extracted_names
+            else:
+                for p in extracted_names:
+                    if p not in session_metadata.participant_ids:
+                        session_metadata.participant_ids.append(p)
+
+        # Step 3: Immediately persist transcript turns & reassignments
         if self._repository:
             try:
                 self._repository.save_transcript(session_id, verified_transcript)
@@ -227,6 +274,14 @@ class AILayerOrchestrator:
                 on_progress("summary_ready", {"overview": summary.overview})
 
         # Step 4: Run Main Analyzer
+        if self._repository and not self._knowledge_store.records:
+            try:
+                loaded_ks = self._repository.load_knowledge_store(ws_id)
+                if loaded_ks and loaded_ks.records:
+                    self._knowledge_store = loaded_ks
+            except Exception as exc:
+                print(f"[!] Warning: Knowledge store loading error: {exc}")
+
         result = self._main_analyzer.analyze(
             verified_transcript=verified_transcript,
             session_metadata=session_metadata,
@@ -356,23 +411,113 @@ class AILayerOrchestrator:
     ) -> QueryAnswer:
         if self._repository is None:
             raise RuntimeError("Repository is not configured on this orchestrator.")
-        session_ids = (
-            [target_session_id]
-            if target_session_id
-            else self._repository.list_session_ids(workspace_id)
-        )
+
+        # If a specific target session is requested, first search within that session
+        if target_session_id:
+            transcript = self._repository.load_verified_transcript(target_session_id)
+            report = self._repository.load_analysis_report(target_session_id)
+            if transcript or report:
+                ans = self.query_session_memory(
+                    query_text=query_text,
+                    transcripts=[transcript] if transcript else [],
+                    reports=[report] if report else [],
+                    target_session_id=target_session_id,
+                )
+                if ans.is_found:
+                    meta = self._repository.load_session_metadata(target_session_id)
+                    stitle = meta["title"] if meta and meta.get("title") else target_session_id
+                    for c in ans.citations:
+                        if not c.session_title:
+                            c.session_title = stitle
+                    return ans
+
+        # If not found in target session or searching entire workspace:
+        all_sids = self._repository.list_session_ids(workspace_id)
         transcripts: list[VerifiedTranscript] = []
         reports: list[AnalysisReport] = []
-        for sid in session_ids:
-            transcript = self._repository.load_verified_transcript(sid)
-            if transcript:
-                transcripts.append(transcript)
-            report = self._repository.load_analysis_report(sid)
-            if report:
-                reports.append(report)
-        return self.query_session_memory(
+        session_title_map: dict[str, str] = {}
+        for sid in all_sids:
+            t = self._repository.load_verified_transcript(sid)
+            if t:
+                transcripts.append(t)
+            r = self._repository.load_analysis_report(sid)
+            if r:
+                reports.append(r)
+            meta = self._repository.load_session_metadata(sid)
+            if meta and meta.get("title"):
+                session_title_map[sid] = meta["title"]
+
+        ans = self.query_session_memory(
             query_text=query_text,
             transcripts=transcripts,
             reports=reports,
-            target_session_id=target_session_id,
+            target_session_id=None,
         )
+
+        for c in ans.citations:
+            if c.session_id and not c.session_title:
+                c.session_title = session_title_map.get(c.session_id, c.session_id)
+
+        # If user asked with a target_session_id but result was found across workspace, note it gracefully
+        if target_session_id and ans.is_found and ans.citations:
+            cited_sessions = {c.session_id for c in ans.citations if c.session_id}
+            if target_session_id not in cited_sessions:
+                primary_title = ans.citations[0].session_title or ans.citations[0].session_id
+                ans.answer_text = f"(Found in '{primary_title}'): {ans.answer_text}"
+
+        return ans
+
+    # -------------------------------------------------------------------------
+    # Canonical Inter-Layer Contract APIs
+    # -------------------------------------------------------------------------
+
+    def process_dsp_payload(
+        self,
+        payload: AudioClipPayload,
+        session_title: str | None = None,
+        known_speakers: list[SpeakerProfile] | None = None,
+        workspace_id: str = "default",
+        project_id: str | None = None,
+        on_progress: Any = None,
+    ) -> SessionProcessingResult:
+        """Processes Contract 1 AudioClipPayload received directly from the DSP Layer."""
+        metadata = SessionMetadata(
+            session_id=payload.session_id,
+            session_title=session_title or f"Session {payload.session_id}",
+            recorded_at=datetime.now(timezone.utc).isoformat(),
+            participant_ids=list(
+                {s.preliminary_speaker_id for s in payload.segments if s.preliminary_speaker_id}
+            ),
+            project_id=project_id,
+        )
+        audio_clips = payload.to_audio_clips()
+        return self.process_audio_session(
+            session_metadata=metadata,
+            clips=audio_clips,
+            known_speakers=known_speakers or [],
+            workspace_id=workspace_id,
+            audio_path=payload.source_audio_path,
+            on_progress=on_progress,
+        )
+
+    def export_knowledge_payload(
+        self,
+        session_id: str,
+        workspace_id: str = "default",
+    ) -> KnowledgePayload:
+        """Exports Canonical Contract 2 KnowledgePayload for the Database Layer."""
+        if self._repository is None:
+            raise RuntimeError("Repository is not configured on this orchestrator.")
+        return self._repository.export_knowledge_payload(
+            session_id=session_id,
+            workspace_id=workspace_id,
+        )
+
+    def search_contract_rag(
+        self,
+        request: SearchRequest,
+    ) -> SearchResponse:
+        """Executes Canonical Contract 3 hybrid search with provenance and ranking scores."""
+        if self._repository is None:
+            return SearchResponse()
+        return self._repository.search_contract_rag(request)

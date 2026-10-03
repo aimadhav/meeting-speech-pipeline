@@ -2,6 +2,7 @@
 
 let currentSessionId = null;
 let activeSourceTab = 'source-upload';
+let activeQueryScope = 'current';
 
 // Upload & Recording State
 let uploadedFileData = null;
@@ -18,6 +19,7 @@ document.addEventListener('DOMContentLoaded', () => {
   initSourceTabs();
   initDropzone();
   initMicRecorder();
+  initChatScope();
   loadSystemStatus();
   loadSessions();
 
@@ -46,9 +48,20 @@ document.addEventListener('DOMContentLoaded', () => {
 
   const searchInput = document.getElementById('session-search-input');
   if (searchInput) searchInput.addEventListener('input', handleSessionSearch);
+
+  const refreshMemBtn = document.getElementById('btn-refresh-memory');
+  if (refreshMemBtn) refreshMemBtn.addEventListener('click', loadMemoryGraph);
+
+  const chipMemory = document.getElementById('stage-chip-memory');
+  if (chipMemory) {
+    chipMemory.style.cursor = 'pointer';
+    chipMemory.addEventListener('click', () => {
+      document.getElementById('btn-tab-memory')?.click();
+    });
+  }
 });
 
-// Tab Navigation for Session View (Transcript / Insights / Summary / Ask AI)
+// Tab Navigation for Session View (Transcript / Insights / Summary / Ask AI / Memory)
 function initTabs() {
   const tabButtons = document.querySelectorAll('.tab-btn');
   tabButtons.forEach(btn => {
@@ -60,6 +73,39 @@ function initTabs() {
       const target = btn.getAttribute('data-tab');
       const pane = document.getElementById(target);
       if (pane) pane.classList.add('active');
+
+      if (target === 'tab-memory') {
+        loadMemoryGraph();
+      }
+    });
+  });
+}
+
+function initChatScope() {
+  const scopeCurrentBtn = document.getElementById('btn-scope-current');
+  const scopeWorkspaceBtn = document.getElementById('btn-scope-workspace');
+  if (scopeCurrentBtn && scopeWorkspaceBtn) {
+    scopeCurrentBtn.addEventListener('click', () => {
+      activeQueryScope = 'current';
+      scopeCurrentBtn.classList.add('active');
+      scopeWorkspaceBtn.classList.remove('active');
+    });
+    scopeWorkspaceBtn.addEventListener('click', () => {
+      activeQueryScope = 'workspace';
+      scopeWorkspaceBtn.classList.add('active');
+      scopeCurrentBtn.classList.remove('active');
+    });
+  }
+
+  // Quick suggestion pills
+  document.querySelectorAll('.suggestion-pill').forEach(pill => {
+    pill.addEventListener('click', () => {
+      const q = pill.getAttribute('data-query');
+      const input = document.getElementById('chat-query-input');
+      if (input) {
+        input.value = q;
+        document.getElementById('chat-query-form')?.dispatchEvent(new Event('submit', { cancelable: true }));
+      }
     });
   });
 }
@@ -390,6 +436,10 @@ function updateStatusBadge(data) {
   if (badge) {
     const modelLabel = data.llm_model ? ` (${data.llm_model})` : '';
     badge.textContent = `${data.mode.toUpperCase()}${modelLabel} | ${data.sessions_count || 0} Sessions`;
+  }
+  const chatEngineLabel = document.getElementById('chat-active-engine');
+  if (chatEngineLabel && data.mode) {
+    chatEngineLabel.textContent = data.mode.toUpperCase();
   }
 }
 
@@ -956,20 +1006,34 @@ async function handleChatQuery(e) {
   history.scrollTop = history.scrollHeight;
 
   try {
+    const activeMode = document.getElementById('global-model-select')?.value || 'gemini';
+    const payload = {
+      query: query,
+      session_id: activeQueryScope === 'workspace' ? null : currentSessionId,
+      scope: activeQueryScope,
+      mode: activeMode,
+    };
     const res = await fetch('/api/query', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ query: query, session_id: currentSessionId }),
+      body: JSON.stringify(payload),
     });
     const data = await res.json();
 
     let citationsHtml = '';
     if (data.citations && data.citations.length > 0) {
-      citationsHtml = data.citations.map(c => `
-        <div class="citation-chip">
-          <strong>${escapeHtml(c.speaker_name)}</strong> [${escapeHtml(c.timestamp_str)}]: "${escapeHtml(c.verbatim_quote)}"
-        </div>
-      `).join('');
+      citationsHtml = data.citations.map(c => {
+        const sessionBadge = c.session_title ? `<span class="citation-session-badge">${escapeHtml(c.session_title)}</span>` : '';
+        return `
+          <div class="citation-chip">
+            <div class="citation-header">
+              <span><strong>${escapeHtml(c.speaker_name)}</strong> [${escapeHtml(c.timestamp_str)}]</span>
+              ${sessionBadge}
+            </div>
+            <div class="citation-quote">"${escapeHtml(c.verbatim_quote)}"</div>
+          </div>
+        `;
+      }).join('');
     }
 
     botMsg.querySelector('.chat-bubble').innerHTML = `
@@ -990,6 +1054,88 @@ function handleSessionSearch(e) {
     const title = card.querySelector('.session-card-title').textContent.toLowerCase();
     card.style.display = title.includes(filter) ? 'block' : 'none';
   });
+}
+
+// Load and Render Knowledge Memory Graph & Evolution
+async function loadMemoryGraph() {
+  const recordsContainer = document.getElementById('memory-records-container');
+  const logContainer = document.getElementById('memory-log-container');
+  if (recordsContainer) recordsContainer.innerHTML = '<div class="loading-shimmer-box">Loading knowledge graph entities...</div>';
+  if (logContainer) logContainer.innerHTML = '<div class="loading-shimmer-box">Loading evolution audit log...</div>';
+
+  try {
+    const res = await fetch('/api/memory-graph');
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+
+    const records = data.records || [];
+    const logs = data.change_log || [];
+    const rels = data.relationships || [];
+
+    const activeCount = records.filter(r => r.status === 'active').length;
+    const supersededCount = records.filter(r => r.status === 'superseded' || r.status === 'flagged').length;
+
+    const elTotal = document.getElementById('mem-stat-total-records');
+    const elActive = document.getElementById('mem-stat-active-records');
+    const elSuper = document.getElementById('mem-stat-superseded');
+    const elRels = document.getElementById('mem-stat-relationships');
+
+    if (elTotal) elTotal.textContent = records.length;
+    if (elActive) elActive.textContent = activeCount;
+    if (elSuper) elSuper.textContent = supersededCount;
+    if (elRels) elRels.textContent = rels.length;
+
+    // Render Records
+    if (recordsContainer) {
+      if (records.length === 0) {
+        recordsContainer.innerHTML = '<div class="empty-state">No knowledge records stored in memory yet. Ingest transcripts to build graph memory.</div>';
+      } else {
+        recordsContainer.innerHTML = records.map(r => {
+          const typeClass = r.record_type || 'fact';
+          const statusClass = r.status || 'active';
+          const edgeInfo = (r.related_record_ids && r.related_record_ids.length > 0)
+            ? `<div class="memory-record-edge-chip">🔗 Connected to: ${escapeHtml(r.related_record_ids.join(', '))}</div>`
+            : '';
+          return `
+            <div class="memory-record-card">
+              <div class="memory-record-header">
+                <span class="memory-record-type ${typeClass}">${escapeHtml(r.record_type)}</span>
+                <span class="memory-record-status ${statusClass}">${escapeHtml(r.status)}</span>
+              </div>
+              <div class="memory-record-statement">${escapeHtml(r.statement)}</div>
+              <div class="item-card-meta">Origin: <code>${escapeHtml(r.session_id)}</code></div>
+              ${edgeInfo}
+            </div>
+          `;
+        }).join('');
+      }
+    }
+
+    // Render Change Log
+    if (logContainer) {
+      if (logs.length === 0) {
+        logContainer.innerHTML = '<div class="empty-state">No evolution changes recorded yet.</div>';
+      } else {
+        logContainer.innerHTML = logs.slice().reverse().map(l => {
+          const actionClass = l.action || 'novel';
+          return `
+            <div class="memory-log-card">
+              <div style="margin-bottom: 4px;">
+                <span class="memory-log-action ${actionClass}">${escapeHtml(l.action)}</span>
+                <strong>Record:</strong> <code>${escapeHtml(l.record_id)}</code> &bull; 
+                <span>${escapeHtml(l.session_id)}</span>
+              </div>
+              <div style="color: #cbd5e1;">${escapeHtml(l.details || 'Knowledge updated')}</div>
+            </div>
+          `;
+        }).join('');
+      }
+    }
+  } catch (err) {
+    console.error('Failed to load memory graph:', err);
+    if (recordsContainer) recordsContainer.innerHTML = '<div class="empty-state">Error loading knowledge records.</div>';
+    if (logContainer) logContainer.innerHTML = '<div class="empty-state">Error loading change log.</div>';
+  }
 }
 
 function escapeHtml(str) {

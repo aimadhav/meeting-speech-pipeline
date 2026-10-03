@@ -103,8 +103,10 @@ def test_gemini_llm_generation_with_mock_sdk(gemini_config: AILayerConfig, monke
 
     mock_genai = MagicMock()
     mock_genai.Client.return_value = mock_client
+    mock_google = MagicMock()
+    mock_google.genai = mock_genai
 
-    with patch.dict(sys.modules, {"google": MagicMock(), "google.genai": mock_genai}):
+    with patch.dict(sys.modules, {"google": mock_google, "google.genai": mock_genai}):
         provider = GeminiLLMProvider(gemini_config.llm)
         text = provider.generate_text("test prompt")
         assert "hello world" in text
@@ -135,14 +137,16 @@ def test_gemini_stt_transcribe_clip(
 
     mock_genai = MagicMock()
     mock_genai.Client.return_value = mock_client
-    mock_types = MagicMock()
     mock_genai_types = MagicMock()
     mock_genai_types.Part.from_bytes.return_value = "audio_part"
+    mock_genai.types = mock_genai_types
+    mock_google = MagicMock()
+    mock_google.genai = mock_genai
 
     with patch.dict(
         sys.modules,
         {
-            "google": MagicMock(),
+            "google": mock_google,
             "google.genai": mock_genai,
             "google.genai.types": mock_genai_types,
         },
@@ -178,11 +182,14 @@ def test_gemini_stt_transcribe_file_segments(
     mock_genai.Client.return_value = mock_client
     mock_genai_types = MagicMock()
     mock_genai_types.Part.from_bytes.return_value = "audio_part"
+    mock_genai.types = mock_genai_types
+    mock_google = MagicMock()
+    mock_google.genai = mock_genai
 
     with patch.dict(
         sys.modules,
         {
-            "google": MagicMock(),
+            "google": mock_google,
             "google.genai": mock_genai,
             "google.genai.types": mock_genai_types,
         },
@@ -206,8 +213,10 @@ def test_gemini_embedding_provider(gemini_config: AILayerConfig, monkeypatch: py
 
     mock_genai = MagicMock()
     mock_genai.Client.return_value = mock_client
+    mock_google = MagicMock()
+    mock_google.genai = mock_genai
 
-    with patch.dict(sys.modules, {"google": MagicMock(), "google.genai": mock_genai}):
+    with patch.dict(sys.modules, {"google": mock_google, "google.genai": mock_genai}):
         provider = GeminiEmbeddingProvider(gemini_config.embedding)
         vec = provider.embed_text("sample phrase")
         assert vec == [0.1, 0.2, 0.3, 0.4]
@@ -217,7 +226,9 @@ def test_provider_factory_gemini_mode(gemini_config: AILayerConfig, monkeypatch:
     monkeypatch.setenv("GEMINI_API_KEY", "fake-gemini-key")
 
     mock_genai = MagicMock()
-    with patch.dict(sys.modules, {"google": MagicMock(), "google.genai": mock_genai}):
+    mock_google = MagicMock()
+    mock_google.genai = mock_genai
+    with patch.dict(sys.modules, {"google": mock_google, "google.genai": mock_genai}):
         llm = create_llm_provider(gemini_config)
         assert isinstance(llm, GeminiLLMProvider)
 

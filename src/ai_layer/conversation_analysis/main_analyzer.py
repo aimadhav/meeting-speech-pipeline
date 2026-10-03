@@ -12,6 +12,7 @@ or directly pasted/uploaded by a user.
 
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from typing import Any
 
 from ai_layer.conversation_analysis.service import ConversationAnalysisService
 from ai_layer.knowledge_memory.service import KnowledgeMemoryService

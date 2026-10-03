@@ -1,9 +1,13 @@
+import json
 import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-import yaml
+try:
+    import yaml
+except ImportError:
+    yaml = None
 
 try:
     from dotenv import load_dotenv
@@ -106,14 +110,76 @@ def _require_section(data: dict[str, Any], key: str) -> dict[str, Any]:
     return section
 
 
+def _parse_yaml_fallback(text: str) -> dict[str, Any]:
+    """Lightweight pure-python parser for simple nested YAML configuration without PyYAML."""
+    result: dict[str, Any] = {}
+    current_section: str | None = None
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if ":" in line:
+            if not raw_line.startswith(" ") and not raw_line.startswith("\t"):
+                key, val = line.split(":", 1)
+                key = key.strip()
+                val = val.split("#")[0].strip()
+                if not val:
+                    current_section = key
+                    result[current_section] = {}
+                else:
+                    result[key] = _parse_scalar(val)
+            elif current_section is not None:
+                key, val = line.split(":", 1)
+                key = key.strip()
+                val = val.split("#")[0].strip()
+                result[current_section][key] = _parse_scalar(val)
+    return result
+
+
+def _parse_scalar(val: str) -> Any:
+    val = val.strip().strip('"').strip("'")
+    if val.lower() == "true":
+        return True
+    if val.lower() == "false":
+        return False
+    if val.lower() in {"none", "null"}:
+        return None
+    try:
+        return int(val)
+    except ValueError:
+        pass
+    try:
+        return float(val)
+    except ValueError:
+        pass
+    return val
+
+
 def load_config(config_file_path: str = "configs/ai_layer_config.yaml") -> AILayerConfig:
     load_dotenv()
     path = Path(config_file_path)
     if not path.exists():
-        raise FileNotFoundError(f"Config file not found: {path}")
+        # Check if json alternative exists
+        json_alt = path.with_suffix(".json")
+        if json_alt.exists():
+            path = json_alt
+        else:
+            raise FileNotFoundError(f"Config file not found: {path}")
 
-    with path.open("r", encoding="utf-8") as handle:
-        raw = yaml.safe_load(handle) or {}
+    if path.suffix.lower() == ".json":
+        with path.open("r", encoding="utf-8") as handle:
+            raw = json.load(handle) or {}
+    elif yaml is not None:
+        with path.open("r", encoding="utf-8") as handle:
+            raw = yaml.safe_load(handle) or {}
+    else:
+        json_path = path.with_suffix(".json")
+        if json_path.exists():
+            with json_path.open("r", encoding="utf-8") as handle:
+                raw = json.load(handle) or {}
+        else:
+            with path.open("r", encoding="utf-8") as handle:
+                raw = _parse_yaml_fallback(handle.read())
 
     providers = _require_section(raw, "providers")
     llm = _require_section(raw, "llm")
@@ -138,7 +204,7 @@ def load_config(config_file_path: str = "configs/ai_layer_config.yaml") -> AILay
 
     if mode == "gemini":
         if "gpt" in llm_model.lower() or "gemini-3" in llm_model.lower() or not llm_model:
-            llm_model = os.environ.get("GEMINI_LLM_MODEL", "gemini-2.0-flash")
+            llm_model = os.environ.get("GEMINI_LLM_MODEL", "gemini-flash-latest")
         if "whisper" in stt_model.lower() or "gemini-3" in stt_model.lower() or not stt_model:
             stt_model = os.environ.get("GEMINI_STT_MODEL", "gemini-2.0-flash")
         if "text-embedding-3" in embed_model.lower() or "gemini-embedding-001" in embed_model.lower() or not embed_model:
