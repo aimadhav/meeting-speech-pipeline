@@ -1,4 +1,5 @@
 from dataclasses import dataclass, field
+from typing import Literal
 
 from ai_layer.models.base_models import TimeRange
 
@@ -48,6 +49,10 @@ class AudioClipSegment:
     acoustic_confidence: float = 1.0
     is_overlap_separated: bool = False
     voice_embedding: list[float] = field(default_factory=list)
+    speaker_source: Literal[
+        "meet_transcript", "diarization", "speaker_match", "unknown"
+    ] = "unknown"
+    is_overlap: bool = False
 
 
 @dataclass
@@ -60,6 +65,9 @@ class AudioClipPayload:
     channels: int = 1
     duration_seconds: float = 0.0
     segments: list[AudioClipSegment] = field(default_factory=list)
+    source_type: Literal["google_meet", "audio_file"] = "audio_file"
+    speaker_source: str = "unknown"
+    warnings: list[str] = field(default_factory=list)
 
     def to_audio_clips(self) -> list[AudioClip]:
         """Converts Contract 1 segments to internal AudioClip instances."""
@@ -88,6 +96,8 @@ class AudioClipPayload:
                 acoustic_confidence=float(s.get("acoustic_confidence", 1.0)),
                 is_overlap_separated=bool(s.get("is_overlap_separated", False)),
                 voice_embedding=s.get("voice_embedding", []),
+                speaker_source=s.get("speaker_source", "unknown"),
+                is_overlap=bool(s.get("is_overlap", False)),
             )
             for i, s in enumerate(data.get("segments", []))
         ]
@@ -98,6 +108,9 @@ class AudioClipPayload:
             channels=int(data.get("channels", 1)),
             duration_seconds=float(data.get("duration_seconds", 0.0)),
             segments=segments,
+            source_type=data.get("source_type", "audio_file"),
+            speaker_source=data.get("speaker_source", "unknown"),
+            warnings=list(data.get("warnings", [])),
         )
 
     def to_dict(self) -> dict:
@@ -107,6 +120,9 @@ class AudioClipPayload:
             "sample_rate": self.sample_rate,
             "channels": self.channels,
             "duration_seconds": self.duration_seconds,
+            "source_type": self.source_type,
+            "speaker_source": self.speaker_source,
+            "warnings": list(self.warnings),
             "segments": [
                 {
                     "segment_id": s.segment_id,
@@ -117,6 +133,8 @@ class AudioClipPayload:
                     "acoustic_confidence": s.acoustic_confidence,
                     "is_overlap_separated": s.is_overlap_separated,
                     "voice_embedding": s.voice_embedding,
+                    "speaker_source": s.speaker_source,
+                    "is_overlap": s.is_overlap,
                 }
                 for s in self.segments
             ],

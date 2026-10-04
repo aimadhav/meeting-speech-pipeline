@@ -47,3 +47,15 @@ query_answering:
   retrieval_top_k: 5
   min_relevance_score: 0.5
   fallback_message: "The provided conversation records do not contain this information."
+
+dsp:
+  canonical_sample_rate: 16000
+  input_mode: "auto"  # auto | google_meet | audio_file
+  random_audio_provider: "single_speaker"  # mock | single_speaker
+  meet_transcript_preferred: true
+  diarization_provider: "mock"
+  speaker_matching_enabled: false
+  overlap_detection_enabled: true
+  source_separation_enabled: false
+  save_intermediate_audio: true
+  save_diagnostics: true
