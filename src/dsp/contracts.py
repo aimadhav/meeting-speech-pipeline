@@ -47,3 +47,18 @@ class AudioBuffer:
         """Return the audio duration in seconds."""
 
         return self.metadata.duration_seconds
+
+
+@dataclass(frozen=True)
+class VoiceActivitySegment:
+    """A contiguous interval classified as active speech."""
+
+    start_time: float
+    end_time: float
+    confidence: float
+
+    def __post_init__(self) -> None:
+        if self.start_time < 0 or self.end_time <= self.start_time:
+            raise ValueError("Voice activity intervals must have positive duration")
+        if not 0 <= self.confidence <= 1:
+            raise ValueError("Voice activity confidence must be in the range [0, 1]")
