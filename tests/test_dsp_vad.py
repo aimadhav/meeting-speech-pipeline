@@ -48,3 +48,15 @@ def test_vad_merges_short_silence_and_keeps_long_silence_separate() -> None:
 
     assert len(result) == 2
     assert result[0].end_time < result[1].start_time
+
+
+def test_vad_adapts_to_a_raised_noise_floor_without_lowering_baseline() -> None:
+    vad = EnergyVAD(threshold_db=-35.0, noise_margin_db=3.0)
+
+    db = np.array(
+        [-40.0, -40.0, -40.0, -40.0, -40.0, -40.0, -40.0, -40.0, -40.0, -20.0],
+        dtype=np.float32,
+    )
+
+    assert vad._effective_threshold(db) == -35.0
+    assert EnergyVAD(threshold_db=-35.0, noise_margin_db=10.0)._effective_threshold(db) == -30.0

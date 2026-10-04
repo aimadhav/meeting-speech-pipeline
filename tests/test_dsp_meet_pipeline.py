@@ -83,7 +83,7 @@ def test_random_audio_pipeline_creates_anonymous_clips(tmp_path: Path) -> None:
     _write_wav(source, samples)
 
     result = DSPPipeline(
-        DSPConfig(random_audio_provider="single_speaker")
+        DSPConfig(random_audio_provider="single_speaker", vad_min_silence_ms=100.0)
     ).process_audio_file(source, tmp_path / "output", session_id="random_001")
 
     assert result.source_type == "audio_file"

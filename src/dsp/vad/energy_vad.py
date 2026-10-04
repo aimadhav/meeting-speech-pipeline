@@ -19,7 +19,10 @@ class EnergyVAD:
     hop_length_ms: float = 10.0
     threshold_db: float = -35.0
     min_speech_ms: float = 200.0
-    min_silence_ms: float = 150.0
+    min_silence_ms: float = 250.0
+    adaptive_noise_floor: bool = True
+    noise_floor_percentile: float = 10.0
+    noise_margin_db: float = 3.0
 
     def detect(self, audio: AudioBuffer) -> list[VoiceActivitySegment]:
         """Return speech intervals for mono audio."""
@@ -42,7 +45,8 @@ class EnergyVAD:
             [np.sqrt(np.mean(np.square(signal[start : start + frame_length]))) for start in starts]
         )
         db = 20.0 * np.log10(np.maximum(energies, 1e-8))
-        active = db >= self.threshold_db
+        threshold_db = self._effective_threshold(db)
+        active = db >= threshold_db
 
         intervals = self._active_intervals(active, starts, frame_length, hop_length, sample_rate)
         frame_times = np.asarray(starts, dtype=np.float64) / sample_rate
@@ -54,6 +58,21 @@ class EnergyVAD:
             )
             for start, end in intervals
         ]
+
+    def _effective_threshold(self, db: np.ndarray) -> float:
+        """Choose a stable threshold while adapting to a noisy recording.
+
+        The fixed threshold remains the lower bound so quiet recordings do not
+        become over-sensitive. For noisy or compressed recordings, a low
+        percentile of the measured frame energies acts as a noise-floor
+        estimate and raises the threshold by a small configurable margin.
+        """
+
+        if not self.adaptive_noise_floor or db.size == 0:
+            return self.threshold_db
+        percentile = float(np.clip(self.noise_floor_percentile, 0.0, 100.0))
+        noise_floor_db = float(np.percentile(db, percentile))
+        return max(self.threshold_db, noise_floor_db + self.noise_margin_db)
 
     def _active_intervals(
         self,

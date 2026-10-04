@@ -42,6 +42,14 @@ class DSPConfig:
     source_separation_enabled: bool = False
     save_intermediate_audio: bool = True
     save_diagnostics: bool = True
+    vad_frame_length_ms: float = 30.0
+    vad_hop_length_ms: float = 10.0
+    vad_threshold_db: float = -35.0
+    vad_min_speech_ms: float = 200.0
+    vad_min_silence_ms: float = 250.0
+    vad_adaptive_noise_floor: bool = True
+    vad_noise_floor_percentile: float = 10.0
+    vad_noise_margin_db: float = 3.0
 
     @classmethod
     def from_mapping(cls, values: dict[str, object]) -> "DSPConfig":
@@ -56,6 +64,14 @@ class DSPConfig:
             source_separation_enabled=bool(values.get("source_separation_enabled", False)),
             save_intermediate_audio=bool(values.get("save_intermediate_audio", True)),
             save_diagnostics=bool(values.get("save_diagnostics", True)),
+            vad_frame_length_ms=float(values.get("vad_frame_length_ms", 30.0)),
+            vad_hop_length_ms=float(values.get("vad_hop_length_ms", 10.0)),
+            vad_threshold_db=float(values.get("vad_threshold_db", -35.0)),
+            vad_min_speech_ms=float(values.get("vad_min_speech_ms", 200.0)),
+            vad_min_silence_ms=float(values.get("vad_min_silence_ms", 250.0)),
+            vad_adaptive_noise_floor=bool(values.get("vad_adaptive_noise_floor", True)),
+            vad_noise_floor_percentile=float(values.get("vad_noise_floor_percentile", 10.0)),
+            vad_noise_margin_db=float(values.get("vad_noise_margin_db", 3.0)),
         )
 
 
@@ -122,7 +138,16 @@ class DSPPipeline:
         self.config = config or DSPConfig()
         self._diarization_provider = diarization_provider or self._create_diarizer()
         self._timeline = TimelineBuilder()
-        self._vad = EnergyVAD()
+        self._vad = EnergyVAD(
+            frame_length_ms=self.config.vad_frame_length_ms,
+            hop_length_ms=self.config.vad_hop_length_ms,
+            threshold_db=self.config.vad_threshold_db,
+            min_speech_ms=self.config.vad_min_speech_ms,
+            min_silence_ms=self.config.vad_min_silence_ms,
+            adaptive_noise_floor=self.config.vad_adaptive_noise_floor,
+            noise_floor_percentile=self.config.vad_noise_floor_percentile,
+            noise_margin_db=self.config.vad_noise_margin_db,
+        )
 
     def process_audio_file(
         self,

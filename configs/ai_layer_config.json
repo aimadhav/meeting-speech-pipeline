@@ -59,6 +59,14 @@
     "overlap_detection_enabled": true,
     "source_separation_enabled": false,
     "save_intermediate_audio": true,
-    "save_diagnostics": true
+    "save_diagnostics": true,
+    "vad_frame_length_ms": 30.0,
+    "vad_hop_length_ms": 10.0,
+    "vad_threshold_db": -35.0,
+    "vad_min_speech_ms": 200.0,
+    "vad_min_silence_ms": 250.0,
+    "vad_adaptive_noise_floor": true,
+    "vad_noise_floor_percentile": 10.0,
+    "vad_noise_margin_db": 3.0
   }
 }
