@@ -37,3 +37,30 @@ class MockSTTProvider:
             {"start": 11.5, "end": 15.0, "text": "We decided to reschedule the launch date to October 15.", "speaker_id": "Speaker_1"},
             {"start": 15.5, "end": 19.0, "text": "David will prepare the slide deck by Friday.", "speaker_id": "Speaker_3"},
         ]
+
+
+class MultiSpeakerDemoSTTProvider:
+    """Offline scripted STT provider used only by the multi-speaker demo.
+
+    The demo audio is deterministic acoustic synthesis, not human speech. A
+    scripted provider lets the web demonstration show the complete speaker
+    timeline and AI handoff without pretending that tones contain real words.
+    """
+
+    _SCRIPT: tuple[str, ...] = (
+        "Alex: Welcome everyone. Let's review the release plan.",
+        "Sarah: The backend migration is complete and the tests are passing.",
+        "David: I will finish the security review by Friday.",
+        "Alex: Great. We agreed to target the October 15 release.",
+    )
+
+    def transcribe_clip(self, clip: AudioClip) -> str:
+        digits = "".join(character for character in clip.clip_id if character.isdigit())
+        index = int(digits[-4:]) if digits else 0
+        return self._SCRIPT[index % len(self._SCRIPT)]
+
+    def transcribe_file_segments(self, audio_path: str) -> list[dict]:
+        return [
+            {"start": index * 4.0, "end": (index + 1) * 4.0, "text": text, "speaker_id": f"SPEAKER_{index % 3:02d}"}
+            for index, text in enumerate(self._SCRIPT)
+        ]

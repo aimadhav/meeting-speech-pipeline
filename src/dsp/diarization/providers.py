@@ -34,7 +34,12 @@ class SingleSpeakerDiarizer:
 
 
 class MockDiarizer:
-    """Deterministic two-speaker provider for tests and demonstrations."""
+    """Deterministic multi-speaker provider for tests and demonstrations."""
+
+    def __init__(self, speaker_count: int = 2) -> None:
+        if speaker_count < 2:
+            raise ValueError("speaker_count must be at least 2")
+        self.speaker_count = speaker_count
 
     def diarize(
         self,
@@ -46,7 +51,7 @@ class MockDiarizer:
             result.append(
                 SpeakerSegment(
                     segment_id=f"segment_{index:04d}",
-                    speaker_id=f"SPEAKER_{index % 2:02d}",
+                    speaker_id=f"SPEAKER_{index % self.speaker_count:02d}",
                     start_time=segment.start_time,
                     end_time=segment.end_time,
                     confidence=segment.confidence,

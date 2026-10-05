@@ -40,6 +40,9 @@ document.addEventListener('DOMContentLoaded', () => {
   const generateBtn = document.getElementById('btn-generate-sample');
   if (generateBtn) generateBtn.addEventListener('click', handleGenerateSample);
 
+  const multiSpeakerDemoBtn = document.getElementById('btn-multispeaker-demo');
+  if (multiSpeakerDemoBtn) multiSpeakerDemoBtn.addEventListener('click', handleMultiSpeakerDemo);
+
   const ingestForm = document.getElementById('ingest-form');
   if (ingestForm) ingestForm.addEventListener('submit', handleIngestForm);
 
@@ -812,6 +815,35 @@ async function handleGenerateSample() {
   } finally {
     btn.disabled = false;
     btn.innerHTML = originalText;
+  }
+}
+
+async function handleMultiSpeakerDemo() {
+  const btn = document.getElementById('btn-multispeaker-demo');
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = 'Running DSP demo…';
+  }
+  try {
+    const res = await fetch('/api/demo-multispeaker', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode: 'mock' }),
+    });
+    const data = await res.json();
+    if (!res.ok || data.error) throw new Error(data.error || 'Multi-speaker demo failed');
+    currentSessionId = data.session_id;
+    await loadSessions();
+    await loadSessionDetails(data.session_id);
+    alert(`DSP demo complete: ${data.speaker_ids?.join(', ') || 'multiple speakers'} · ${data.dsp_segments || 0} clips created`);
+  } catch (err) {
+    console.error('Multi-speaker demo failed:', err);
+    alert(`Multi-speaker demo failed: ${err.message || err}`);
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="8" cy="8" r="3"/><circle cx="17" cy="8" r="3"/><path d="M2.5 20c.6-3.2 2.5-5 5.5-5s4.9 1.8 5.5 5M12.5 20c.5-2.5 2-4 4.5-4 2.4 0 3.9 1.5 4.5 4"/></svg> Run Multi-Speaker Demo';
+    }
   }
 }
 

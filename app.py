@@ -37,19 +37,21 @@ except ImportError:
 import base64
 import urllib.request
 
-from ai_layer.audio_ingestion.audio_segmenter import AudioSegmenter
 from ai_layer.audio_ingestion.sample_generator import (
     generate_real_speech_wav,
     generate_synthetic_acoustic_wav,
 )
 from ai_layer.common.config_loader import load_config
 from ai_layer.common.provider_factory import create_stt_provider
+from ai_layer.common.stt_provider import MultiSpeakerDemoSTTProvider
 from ai_layer.models.base_models import SessionMetadata, TimeRange
 from ai_layer.models.speaker_models import SpeakerProfile
 from ai_layer.models.transcription_models import AudioClip
 from ai_layer.pipeline_orchestrator import AILayerOrchestrator
 from ai_layer.storage.factory import create_repository
 from ai_layer.transcription.transcript_parser import TranscriptParser
+from dsp import DSPConfig, DSPPipeline
+from dsp.diarization import MockDiarizer
 
 CONFIG_PATH = "configs/ai_layer_config.yaml"
 WORKSPACE_ID = "ws_engineering"
@@ -97,6 +99,8 @@ class AudioFileAppHandler(SimpleHTTPRequestHandler):
 
         if path == "/api/generate-sample":
             return self._handle_generate_sample()
+        if path == "/api/demo-multispeaker":
+            return self._handle_multispeaker_demo(payload)
         if path == "/api/ingest":
             return self._handle_ingest(payload)
         if path == "/api/upload":
@@ -308,25 +312,44 @@ class AudioFileAppHandler(SimpleHTTPRequestHandler):
             "size_bytes": path.stat().st_size,
         })
 
+    def _handle_multispeaker_demo(self, payload: dict) -> None:
+        """Generate and process the offline three-speaker demo end to end."""
+
+        output_file = Path("data/demo/multispeaker_demo.wav")
+        path = generate_synthetic_acoustic_wav(output_file, pause_sec=0.8)
+        result = self._ingest_audio_file(
+            audio_path=path,
+            session_title=payload.get("title") or "DSP Multi-Speaker Demo",
+            mode=payload.get("mode") or "mock",
+            sync=True,
+            dsp_provider="mock",
+            mock_speaker_count=3,
+            demo_stt=True,
+        )
+        self._send_json(result)
+
     def _ingest_audio_file(
         self,
         audio_path: Path,
         session_title: str | None = None,
         mode: str | None = None,
         sync: bool = False,
+        dsp_provider: str | None = None,
+        mock_speaker_count: int = 2,
+        demo_stt: bool = False,
     ) -> dict:
         if mode:
             os.environ["AI_LAYER_MODE"] = mode
 
         config = load_config(CONFIG_PATH)
-        session_id = f"sess_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
+        session_id = f"sess_{datetime.now().strftime('%Y%m%d_%H%M%S_%f')}"
         title = session_title or audio_path.stem.replace("_", " ").title()
 
         session_metadata = SessionMetadata(
             session_id=session_id,
             session_title=title,
             recorded_at=datetime.now(UTC).isoformat(),
-            participant_ids=["Speaker_1", "Speaker_2", "Speaker_3"],
+            participant_ids=[],
         )
 
         repo = create_repository(config)
@@ -344,39 +367,59 @@ class AudioFileAppHandler(SimpleHTTPRequestHandler):
             SpeakerProfile(speaker_id="spk_alex", canonical_name="Alex", aliases=["Alexander"]),
             SpeakerProfile(speaker_id="spk_david", canonical_name="David", aliases=["Dave"]),
         ]
+        dsp_metrics: dict[str, object] = {"segments": 0, "speaker_ids": []}
 
         def _run_audio_pipeline() -> Any:
-            clips: list[AudioClip] = []
             if audio_path.suffix.lower() == ".wav":
-                try:
-                    segmenter = AudioSegmenter()
-                    clips = segmenter.segment_wav(
-                        wav_path=audio_path,
-                        output_dir=Path("data/clips"),
-                        session_id=session_id,
-                    )
-                except Exception:
-                    clips = []
+                diarizer = None
+                dsp_config = DSPConfig(random_audio_provider="single_speaker")
+                if dsp_provider == "mock":
+                    dsp_config = DSPConfig(random_audio_provider="mock")
+                    diarizer = MockDiarizer(speaker_count=mock_speaker_count)
 
-            if not clips:
-                stt = create_stt_provider(config)
-                segments = stt.transcribe_file_segments(str(audio_path))
-                speaker_idx = 1
-                for idx, seg in enumerate(segments, start=1):
-                    clip_id = f"clip_{session_id}_{idx:03d}"
-                    spk = seg.get("speaker_id") or f"Speaker_{speaker_idx}"
-                    speaker_idx = (speaker_idx % 3) + 1
-                    clips.append(
-                        AudioClip(
-                            clip_id=clip_id,
-                            audio_path=str(audio_path),
-                            preliminary_speaker_id=spk,
-                            time_range=TimeRange(
-                                start_time_seconds=float(seg.get("start", 0.0)),
-                                end_time_seconds=float(seg.get("end", 0.0)),
-                            ),
-                        )
+                dsp_result = DSPPipeline(
+                    config=dsp_config,
+                    diarization_provider=diarizer,
+                ).process_audio_file(
+                    source=audio_path,
+                    output_dir=Path("data/dsp_sessions"),
+                    session_id=session_id,
+                )
+                dsp_metrics["segments"] = len(dsp_result.payload.segments)
+                dsp_metrics["speaker_ids"] = sorted(
+                    {segment.preliminary_speaker_id for segment in dsp_result.payload.segments}
+                )
+                stt_provider = MultiSpeakerDemoSTTProvider() if demo_stt else None
+                orchestrator = AILayerOrchestrator.from_config_file(
+                    CONFIG_PATH,
+                    stt_provider=stt_provider,
+                    enable_storage=True,
+                )
+                return orchestrator.process_dsp_payload(
+                    payload=dsp_result.payload,
+                    session_title=title,
+                    workspace_id=WORKSPACE_ID,
+                )
+
+            clips: list[AudioClip] = []
+            stt = create_stt_provider(config)
+            segments = stt.transcribe_file_segments(str(audio_path))
+            speaker_idx = 1
+            for idx, seg in enumerate(segments, start=1):
+                clip_id = f"clip_{session_id}_{idx:03d}"
+                spk = seg.get("speaker_id") or f"Speaker_{speaker_idx}"
+                speaker_idx = (speaker_idx % 3) + 1
+                clips.append(
+                    AudioClip(
+                        clip_id=clip_id,
+                        audio_path=str(audio_path),
+                        preliminary_speaker_id=spk,
+                        time_range=TimeRange(
+                            start_time_seconds=float(seg.get("start", 0.0)),
+                            end_time_seconds=float(seg.get("end", 0.0)),
+                        ),
                     )
+                )
 
             orchestrator = AILayerOrchestrator.from_config_file(CONFIG_PATH, enable_storage=True)
             return orchestrator.process_audio_session(
@@ -397,6 +440,8 @@ class AudioFileAppHandler(SimpleHTTPRequestHandler):
                 "facts_count": len(result.analysis_report.facts),
                 "decisions_count": len(result.analysis_report.decisions),
                 "tasks_count": len(result.analysis_report.action_items),
+                "dsp_segments": dsp_metrics["segments"],
+                "speaker_ids": dsp_metrics["speaker_ids"],
             }
 
         def _bg_audio_worker():

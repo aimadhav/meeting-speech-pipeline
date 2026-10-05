@@ -8,6 +8,7 @@ import numpy as np
 
 from dsp import DSPConfig, DSPPipeline
 from dsp.contracts import AudioBuffer, AudioMetadata, MeetTranscriptEntry, SpeakerSegment
+from dsp.diarization import MockDiarizer
 from dsp.meet.transcript_parser import parse_json_transcript, parse_vtt_transcript
 from dsp.timeline import TimelineBuilder
 
@@ -91,6 +92,28 @@ def test_random_audio_pipeline_creates_anonymous_clips(tmp_path: Path) -> None:
     assert all(segment.preliminary_speaker_id == "SPEAKER_00" for segment in result.payload.segments)
     assert all(segment.speaker_source == "unknown" for segment in result.payload.segments)
     assert all(Path(segment.clip_path).exists() for segment in result.payload.segments)
+
+
+def test_mock_diarizer_supports_three_speaker_demo(tmp_path: Path) -> None:
+    samples = np.zeros(3 * 16_000, dtype=np.float32)
+    time = np.arange(len(samples), dtype=np.float32) / 16_000
+    for index, frequency in enumerate((180, 240, 320)):
+        start = index * 16_000
+        end = start + 8_000
+        samples[start:end] = 0.35 * np.sin(2 * np.pi * frequency * time[start:end])
+    source = tmp_path / "three_speakers.wav"
+    _write_wav(source, samples)
+
+    result = DSPPipeline(
+        DSPConfig(random_audio_provider="mock", vad_min_silence_ms=100.0),
+        diarization_provider=MockDiarizer(speaker_count=3),
+    ).process_audio_file(source, tmp_path / "output", session_id="three_speakers")
+
+    assert {segment.preliminary_speaker_id for segment in result.payload.segments} == {
+        "SPEAKER_00",
+        "SPEAKER_01",
+        "SPEAKER_02",
+    }
 
 
 def test_meet_pipeline_prefers_native_transcript_and_creates_clips(tmp_path: Path) -> None:
