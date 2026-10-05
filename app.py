@@ -62,6 +62,8 @@ class AudioFileAppHandler(SimpleHTTPRequestHandler):
 
         if path in {"/", "/index.html"}:
             return self._serve_file(Path("web/index.html"), "text/html")
+        if path in {"/dsp-explainer", "/dsp-explainer.html"}:
+            return self._serve_file(Path("web/dsp-explainer.html"), "text/html")
         if path.startswith("/web/"):
             rel_path = path.lstrip("/web/")
             target = Path("web") / rel_path

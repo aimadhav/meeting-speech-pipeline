@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>How DSP Turns Speech into Understanding — Audio File AI</title>
+  <meta name="description" content="An animated, beginner-friendly visual guide to the Audio File AI DSP and conversation intelligence pipeline.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Inter:wght@400;500;600;700&family=Outfit:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/web/dsp-explainer.css">
+</head>
+<body class="dsp-page">
+  <div class="dsp-noise" aria-hidden="true"></div>
+  <div class="dsp-orb dsp-orb-a" aria-hidden="true"></div>
+  <div class="dsp-orb dsp-orb-b" aria-hidden="true"></div>
+
+  <header class="dsp-nav shell">
+    <a class="dsp-brand" href="/">
+      <span class="dsp-brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 32 32" fill="none">
+          <path d="M16 4a4 4 0 0 0-4 4v9a4 4 0 0 0 8 0V8a4 4 0 0 0-4-4Z" stroke="currentColor" stroke-width="2.4"/>
+          <path d="M25 15v2a9 9 0 0 1-18 0v-2M16 26v3M11 29h10" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>
+        </svg>
+      </span>
+      <span><strong>Audio File AI</strong><small>DSP field guide</small></span>
+    </a>
+    <div class="dsp-nav-actions">
+      <span class="dsp-live-label"><i></i> interactive explainer</span>
+      <a class="dsp-nav-link" href="/">Back to workspace <span>↗</span></a>
+    </div>
+  </header>
+
+  <main>
+    <section class="dsp-hero shell">
+      <div class="hero-copy">
+        <p class="eyebrow"><span class="eyebrow-line"></span> FROM SOUND TO SIGNAL TO STORY</p>
+        <h1>What happens after<br><em>“record”</em>?</h1>
+        <p class="hero-lede">A conversation begins as a fast stream of air pressure. Our DSP layer turns that stream into clean, timestamped pieces that an AI can understand — without losing <strong>who spoke, when, or how certain we are.</strong></p>
+        <div class="hero-actions">
+          <button class="dsp-primary-btn" id="play-pipeline" type="button">
+            <span class="play-icon">▶</span><span id="play-label">Play the pipeline</span>
+          </button>
+          <a class="text-link" href="#pipeline">Jump into the steps <span>↓</span></a>
+        </div>
+        <div class="hero-proof-row">
+          <div><strong>16 kHz</strong><span>shared audio format</span></div>
+          <div><strong>2 paths</strong><span>Meet + random audio</span></div>
+          <div><strong>1 contract</strong><span>DSP → AI handoff</span></div>
+        </div>
+      </div>
+
+      <div class="hero-visual" aria-label="Animated sound wave flowing through processing stages">
+        <div class="visual-glow"></div>
+        <div class="floating-note note-one"><span>raw sound</span><b>≈</b></div>
+        <div class="floating-note note-two"><span>clean signal</span><b>∿</b></div>
+        <div class="floating-note note-three"><span>meaning</span><b>✦</b></div>
+        <svg class="hero-wave" viewBox="0 0 620 420" fill="none" role="img" aria-labelledby="hero-wave-title">
+          <title id="hero-wave-title">A waveform becomes structured conversation data</title>
+          <defs>
+            <linearGradient id="heroWaveGradient" x1="0" y1="0" x2="1" y2="1">
+              <stop stop-color="#65e6cb"/>
+              <stop offset=".52" stop-color="#a88bff"/>
+              <stop offset="1" stop-color="#ffae70"/>
+            </linearGradient>
+            <filter id="heroGlow"><feGaussianBlur stdDeviation="8" result="blur"/><feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+          </defs>
+          <circle cx="310" cy="210" r="152" stroke="rgba(255,255,255,.08)"/>
+          <circle cx="310" cy="210" r="112" stroke="rgba(255,255,255,.07)" stroke-dasharray="3 9"/>
+          <path class="hero-orbit orbit-one" d="M310 36a174 174 0 1 1 0 348 174 174 0 0 1 0-348Z" stroke="url(#heroWaveGradient)" stroke-width="1" stroke-dasharray="2 13"/>
+          <path class="hero-orbit orbit-two" d="M310 75a135 135 0 1 0 0 270 135 135 0 0 0 0-270Z" stroke="rgba(101,230,203,.55)" stroke-width="1" stroke-dasharray="1 10"/>
+          <path class="hero-signal" d="M76 210h55l18-52 22 110 24-150 24 184 25-124 24 56h43l20-18 15 18 19-58 20 116 20-143 20 174 20-88 22 25h72" stroke="url(#heroWaveGradient)" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" filter="url(#heroGlow)"/>
+          <path class="hero-signal ghost" d="M76 210h55l18-52 22 110 24-150 24 184 25-124 24 56h43l20-18 15 18 19-58 20 116 20-143 20 174 20-88 22 25h72" stroke="url(#heroWaveGradient)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="2 14"/>
+          <g class="hero-node node-a"><circle cx="148" cy="158" r="6"/><circle cx="148" cy="158" r="14"/></g>
+          <g class="hero-node node-b"><circle cx="329" cy="210" r="6"/><circle cx="329" cy="210" r="14"/></g>
+          <g class="hero-node node-c"><circle cx="492" cy="235" r="6"/><circle cx="492" cy="235" r="14"/></g>
+          <g class="hero-center"><circle cx="310" cy="210" r="37" fill="#101525" stroke="rgba(255,255,255,.16)"/><path d="M310 188a5 5 0 0 0-5 5v12a5 5 0 0 0 10 0v-12a5 5 0 0 0-5-5ZM319 201v3a9 9 0 0 1-18 0v-3M310 216v7" stroke="#fff" stroke-width="2" stroke-linecap="round"/></g>
+        </svg>
+      </div>
+    </section>
+
+    <section class="dsp-section shell intro-band">
+      <div class="section-kicker">THE BIG IDEA</div>
+      <div class="intro-grid">
+        <h2>DSP is the careful translator between a microphone and an AI.</h2>
+        <div class="intro-explain">
+          <p>Digital Signal Processing sounds intimidating, but the job is intuitive: <span class="highlight mint">listen</span>, <span class="highlight violet">organize</span>, then <span class="highlight orange">hand over evidence</span>.</p>
+          <p>It does not “guess” a person’s name. It preserves what the recording actually tells us, labels uncertainty, and packages every clip with its time and origin.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="dsp-section shell input-section">
+      <div class="section-heading centered">
+        <div class="section-kicker">TWO DOORS IN</div>
+        <h2>Different inputs. Same trustworthy handoff.</h2>
+        <p>Meet gives us a head start with names and timestamps. A random audio file starts with only sound.</p>
+      </div>
+      <div class="input-compare">
+        <article class="input-card meet-card">
+          <div class="card-orbit orbit-mint" aria-hidden="true"></div>
+          <div class="input-icon"><svg viewBox="0 0 32 32" fill="none"><rect x="6" y="5" width="20" height="23" rx="3" stroke="currentColor" stroke-width="2"/><path d="M11 11h10M11 16h10M11 21h6" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="24" cy="24" r="5" fill="#121828" stroke="currentColor" stroke-width="2"/><path d="m22 24 1.5 1.5L26 22.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+          <div class="card-label mint-label">PATH A · GOOGLE MEET</div>
+          <h3>Native transcript first</h3>
+          <p>Names, words and timestamps arrive together. We trust that timeline, then use the recording to cut matching clips.</p>
+          <div class="input-chips"><span>speaker: Alice</span><span>00:12.4</span><span>“Let’s begin…”</span></div>
+          <div class="card-foot"><span class="status-dot mint-dot"></span> provenance: <strong>meet_transcript</strong></div>
+        </article>
+        <div class="versus-mark"><span>OR</span><svg viewBox="0 0 40 40"><path d="M4 20h32M26 10l10 10-10 10"/></svg></div>
+        <article class="input-card random-card">
+          <div class="card-orbit orbit-violet" aria-hidden="true"></div>
+          <div class="input-icon"><svg viewBox="0 0 32 32" fill="none"><path d="M5 20c3 0 3-8 6-8s3 13 6 13 3-18 6-18 3 11 4 11" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M5 27h22" stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity=".4"/></svg></div>
+          <div class="card-label violet-label">PATH B · RANDOM AUDIO</div>
+          <h3>Signal first</h3>
+          <p>There are no names to invent. We detect speech, mark anonymous speakers when needed, and make uncertainty visible.</p>
+          <div class="input-chips"><span>speaker: SPEAKER_00</span><span>00:12.4</span><span>confidence: 0.78</span></div>
+          <div class="card-foot"><span class="status-dot violet-dot"></span> provenance: <strong>unknown / diarization</strong></div>
+        </article>
+      </div>
+      <div class="converge-line" aria-hidden="true"><span></span><b>one AudioClipPayload</b><span></span></div>
+    </section>
+
+    <section class="dsp-section pipeline-section" id="pipeline">
+      <div class="shell">
+        <div class="section-heading">
+          <div class="section-kicker">THE PIPELINE · 08 STEPS</div>
+          <h2>Follow one sound all the way to a useful answer.</h2>
+          <p>Press play, or click any step. The moving signal shows what changes — and what stays attached to it.</p>
+          <div class="pipeline-controls"><button class="mini-control active" type="button" data-mode="story">● story mode</button><button class="mini-control" type="button" data-mode="technical">⌘ technical labels</button></div>
+        </div>
+
+        <div class="pipeline-map" id="pipeline-map">
+          <svg class="pipeline-connector" viewBox="0 0 1200 1700" preserveAspectRatio="none" aria-hidden="true">
+            <defs><linearGradient id="routeGradient" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#65e6cb"/><stop offset=".5" stop-color="#a88bff"/><stop offset="1" stop-color="#ffae70"/></linearGradient></defs>
+            <path class="route-base" d="M600 20V1650"/>
+            <path class="route-flow" d="M600 20V1650"/>
+          </svg>
+          <div class="signal-bead" id="signal-bead" aria-hidden="true"><span></span></div>
+          <div class="pipeline-steps">
+            <article class="pipeline-step step-left" data-step="1" tabindex="0">
+              <div class="step-marker"><span>01</span><svg viewBox="0 0 32 32"><path d="M16 4a4 4 0 0 0-4 4v9a4 4 0 0 0 8 0V8a4 4 0 0 0-4-4ZM25 15v2a9 9 0 0 1-18 0v-2M16 26v3"/></svg></div>
+              <div class="step-content"><span class="step-tag">CAPTURE</span><h3>Receive the sound</h3><p>A microphone turns air movement into numbers: a waveform, sampled thousands of times per second.</p><div class="mini-visual waveform-mini"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div><small class="tech-label">PCM audio · source adapter</small></div>
+            </article>
+            <article class="pipeline-step step-right" data-step="2" tabindex="0">
+              <div class="step-marker"><span>02</span><svg viewBox="0 0 32 32"><path d="M5 9h22M5 16h22M5 23h22"/><circle cx="10" cy="9" r="2"/><circle cx="22" cy="16" r="2"/><circle cx="14" cy="23" r="2"/></svg></div>
+              <div class="step-content"><span class="step-tag">DECODE</span><h3>Speak one common language</h3><p>Different files become one predictable format: mono PCM at 16 kHz, ready for the same downstream tools.</p><div class="format-pills"><span>MP3</span><b>→</b><span class="active-pill">16kHz · mono</span></div><small class="tech-label">decode · resample · normalize</small></div>
+            </article>
+            <article class="pipeline-step step-left" data-step="3" tabindex="0">
+              <div class="step-marker"><span>03</span><svg viewBox="0 0 32 32"><path d="M6 22c4-12 16-12 20 0"/><path d="M6 16c4-8 16-8 20 0"/><circle cx="16" cy="22" r="2"/></svg></div>
+              <div class="step-content"><span class="step-tag">PREPARE</span><h3>Make the signal easier to hear</h3><p>We remove channel differences, gently remove DC offset and scale the waveform so quiet and loud recordings behave consistently.</p><div class="meter-visual"><span style="--h: 34%"></span><span style="--h: 48%"></span><span style="--h: 62%"></span><span style="--h: 76%"></span><span style="--h: 54%"></span><span style="--h: 68%"></span><span style="--h: 82%"></span><span style="--h: 72%"></span></div><small class="tech-label">mono mix · peak normalization</small></div>
+            </article>
+            <article class="pipeline-step step-right" data-step="4" tabindex="0">
+              <div class="step-marker"><span>04</span><svg viewBox="0 0 32 32"><path d="M4 16h5l2-7 4 14 3-10 2 3h8"/></svg></div>
+              <div class="step-content"><span class="step-tag">FIND SPEECH</span><h3>Separate voice from silence</h3><p>Voice Activity Detection looks at short windows of energy and joins nearby speech into useful regions.</p><div class="vad-visual"><span class="silence"></span><span class="speech"></span><span class="speech"></span><span class="silence"></span><span class="speech"></span><span class="speech"></span><span class="speech"></span><span class="silence"></span></div><small class="tech-label">RMS energy · adaptive threshold · hangover</small></div>
+            </article>
+            <article class="pipeline-step step-left" data-step="5" tabindex="0">
+              <div class="step-marker"><span>05</span><svg viewBox="0 0 32 32"><circle cx="11" cy="12" r="5"/><circle cx="21" cy="20" r="5"/><path d="m15 15 2 2M7 26h18"/></svg></div>
+              <div class="step-content"><span class="step-tag">BUILD TIMELINE</span><h3>Keep “who” and “when” attached</h3><p>Meet timestamps become named segments. Random audio gets anonymous labels. Overlaps are preserved instead of erased.</p><div class="timeline-visual"><div><b>Alice</b><span style="left:8%;width:30%"></span></div><div><b>Bob</b><span style="left:28%;width:35%"></span></div><div><b>overlap</b><span style="left:48%;width:18%"></span></div></div><small class="tech-label">stable IDs · provenance · overlap flags</small></div>
+            </article>
+            <article class="pipeline-step step-right" data-step="6" tabindex="0">
+              <div class="step-marker"><span>06</span><svg viewBox="0 0 32 32"><path d="M6 7h20v18H6z"/><path d="M10 12h12M10 17h8M10 22h5"/></svg></div>
+              <div class="step-content"><span class="step-tag">CUT CLIPS</span><h3>Give every turn an address</h3><p>Each segment becomes a WAV clip with its original start, end, speaker source, confidence and file path.</p><div class="clip-stack"><span>segment_0001.wav <b>00:04.2</b></span><span>segment_0002.wav <b>00:06.8</b></span><span>segment_0003.wav <b>00:03.1</b></span></div><small class="tech-label">timestamped clip writer · AudioClipSegment</small></div>
+            </article>
+            <article class="pipeline-step step-left" data-step="7" tabindex="0">
+              <div class="step-marker"><span>07</span><svg viewBox="0 0 32 32"><path d="M16 5v17M10 16l6 6 6-6"/><rect x="6" y="24" width="20" height="3" rx="1.5"/></svg></div>
+              <div class="step-content"><span class="step-tag">AI HANDOFF</span><h3>Turn sound into words</h3><p>The DSP layer hands one stable contract to STT and analysis. The AI can focus on language, not file cleanup.</p><div class="contract-visual"><span>clips</span><b>AudioClipPayload</b><span>AI layer</span></div><small class="tech-label">STT · speaker verification · transcript</small></div>
+            </article>
+            <article class="pipeline-step step-right final-step" data-step="8" tabindex="0">
+              <div class="step-marker"><span>08</span><svg viewBox="0 0 32 32"><path d="M16 4 19 11l7 3-7 3-3 7-3-7-7-3 7-3 3-7Z"/><path d="m24 5 .8 2.2L27 8l-2.2.8L24 11l-.8-2.2L21 8l2.2-.8L24 5Z"/></svg></div>
+              <div class="step-content"><span class="step-tag">UNDERSTAND</span><h3>Answer the human question</h3><p>Transcripts become decisions, tasks, summaries and searchable memory — with evidence that points back to the conversation.</p><div class="insight-visual"><span>✓ decision</span><span>→ action item</span><span>✦ summary</span><span>⌕ cited answer</span></div><small class="tech-label">analysis report · storage · RAG query</small></div>
+            </article>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="dsp-section shell explain-section">
+      <div class="section-heading centered">
+        <div class="section-kicker">THE ONE MOMENT TO NOTICE</div>
+        <h2>Silence is not the same as speech.</h2>
+        <p>VAD is the first “DSP” technique in the live path. Here is the intuition without the equation overload.</p>
+      </div>
+      <div class="vad-story-card">
+        <div class="vad-story-copy">
+          <span class="small-badge">ENERGY VAD</span>
+          <h3>Every tiny window gets a simple question:</h3>
+          <div class="big-question">“Is there enough energy here to be voice?”</div>
+          <p>We compare each frame to an adaptive noise floor. A short pause stays inside the same thought; a long pause becomes a boundary.</p>
+          <div class="legend-row"><span><i class="legend-line voice"></i> likely speech</span><span><i class="legend-line quiet"></i> quiet / background</span><span><i class="legend-line boundary"></i> clip boundary</span></div>
+        </div>
+        <div class="vad-chart" aria-label="Energy VAD chart showing speech and silence windows">
+          <div class="chart-y-labels"><span>loud</span><span>energy</span><span>quiet</span></div>
+          <div class="chart-grid-lines"><i></i><i></i><i></i><i></i></div>
+          <svg viewBox="0 0 650 220" preserveAspectRatio="none"><path class="chart-wave-bg" d="M0 173 C20 165 25 165 40 171 S60 176 75 168 88 166 102 171 115 184 130 170 145 99 158 155 173 28 188 176 201 112 214 157 229 183 242 164 256 171 269 174 282 168 296 170 310 173 324 158 338 36 351 182 366 133 380 155 394 170 408 164 422 170 438 174 451 140 466 52 480 179 496 123 510 163 526 174 542 168 559 177 575 170 590 174 606 161 621 177 650 170"/><path class="chart-wave-main" d="M0 173 C20 165 25 165 40 171 S60 176 75 168 88 166 102 171 115 184 130 170 145 99 158 155 173 28 188 176 201 112 214 157 229 183 242 164 256 171 269 174 282 168 296 170 310 173 324 158 338 36 351 182 366 133 380 155 394 170 408 164 422 170 438 174 451 140 466 52 480 179 496 123 510 163 526 174 542 168 559 177 575 170 590 174 606 161 621 177 650 170"/>
+            <path class="chart-boundary" d="M108 22v180M250 22v180M414 22v180M563 22v180"/></svg>
+          <div class="chart-annotations"><span style="left:7%">noise</span><span style="left:20%">speech region</span><span style="left:43%">pause</span><span style="left:67%">speech region</span><span style="left:87%">end</span></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="dsp-section shell contract-section">
+      <div class="contract-panel">
+        <div class="contract-copy"><div class="section-kicker">THE HANDSHAKE</div><h2>One small contract keeps the layers decoupled.</h2><p>The DSP layer does not need to know how the AI summarizes a meeting. It only promises a clean, inspectable package.</p><a class="text-link" href="/">See it in the workspace <span>↗</span></a></div>
+        <div class="contract-card"><div class="contract-top"><span class="file-dot"></span><span>AudioClipPayload.json</span><span class="json-label">canonical</span></div><pre><code>{
+  <span class="json-key">"session_id"</span>: <span class="json-string">"meet_001"</span>,
+  <span class="json-key">"sample_rate"</span>: <span class="json-number">16000</span>,
+  <span class="json-key">"segments"</span>: [
+    {
+      <span class="json-key">"speaker"</span>: <span class="json-string">"Alice"</span>,
+      <span class="json-key">"start"</span>: <span class="json-number">12.4</span>,
+      <span class="json-key">"end"</span>: <span class="json-number">18.9</span>,
+      <span class="json-key">"source"</span>: <span class="json-string">"meet_transcript"</span>
+    }
+  ]
+}</code></pre><div class="contract-footer"><span>✓ typed</span><span>✓ timestamped</span><span>✓ provenance-aware</span></div></div>
+      </div>
+    </section>
+
+    <section class="dsp-section shell glossary-section">
+      <div class="section-heading centered"><div class="section-kicker">CHEAT SHEET</div><h2>Four words worth remembering.</h2></div>
+      <div class="glossary-grid">
+        <button class="glossary-card" type="button" data-term="waveform"><span class="term-symbol">∿</span><strong>Waveform</strong><span>The shape of the sound over time.</span></button>
+        <button class="glossary-card" type="button" data-term="vad"><span class="term-symbol">⌁</span><strong>VAD</strong><span>A detector for “voice or not voice?”</span></button>
+        <button class="glossary-card" type="button" data-term="diarization"><span class="term-symbol">◉◉</span><strong>Diarization</strong><span>Grouping speech by anonymous voice.</span></button>
+        <button class="glossary-card" type="button" data-term="provenance"><span class="term-symbol">⌖</span><strong>Provenance</strong><span>Where a label or word came from.</span></button>
+      </div>
+      <div class="glossary-detail" id="glossary-detail" role="status">Click a term to unpack it.</div>
+    </section>
+
+    <section class="dsp-section shell closing-section">
+      <div class="closing-art" aria-hidden="true"><svg viewBox="0 0 520 180" preserveAspectRatio="none"><path d="M0 91c25-52 42 52 66 0s42 52 66 0 42 52 66 0 42 52 66 0 42 52 66 0 42 52 66 0 42 52 66 0 42 52 66 0"/><path d="M0 91h520" class="closing-baseline"/></svg></div>
+      <div class="closing-copy"><div class="section-kicker">THE TAKEAWAY</div><h2>Good DSP makes the AI’s job smaller — and the result more believable.</h2><p>Every insight can travel back through the pipeline to a time range, a clip and a source. That is how a recording becomes something a team can trust.</p><button class="dsp-primary-btn" id="replay-pipeline" type="button"><span class="play-icon">↺</span> Replay the visual story</button></div>
+    </section>
+  </main>
+
+  <footer class="dsp-footer shell"><span>Audio File AI · DSP field guide</span><span>Built for curious humans and careful machines.</span></footer>
+  <script src="/web/dsp-explainer.js"></script>
+</body>
+</html>
