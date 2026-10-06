@@ -11,3 +11,11 @@ class AudioLoadError(DSPError):
 
 class UnsupportedAudioError(DSPError):
     """Raised when the input format is not supported by the current stage."""
+
+
+class DiarizationConfigurationError(DSPError):
+    """A diarization provider, dependency or model asset is unavailable."""
+
+
+class DiarizationInferenceError(DSPError):
+    """A configured diarization model failed to produce a valid timeline."""

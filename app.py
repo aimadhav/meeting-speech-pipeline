@@ -11,6 +11,9 @@ import os
 import re
 import sys
 import threading
+from dataclasses import replace
+import importlib.util
+from time import perf_counter
 import urllib.parse
 from datetime import UTC, datetime
 from http.server import HTTPServer, SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -27,6 +30,8 @@ if sys.prefix == getattr(sys, "base_prefix", sys.prefix):
 
 # Add src to sys.path
 sys.path.insert(0, str(Path(__file__).parent / "src"))
+if (Path(__file__).parent / ".runtime-deps").is_dir():
+    sys.path.insert(0, str(Path(__file__).parent / ".runtime-deps"))
 
 try:
     from dotenv import load_dotenv
@@ -44,6 +49,7 @@ from ai_layer.audio_ingestion.sample_generator import (
 from ai_layer.common.config_loader import load_config
 from ai_layer.common.provider_factory import create_stt_provider
 from ai_layer.common.stt_provider import MultiSpeakerDemoSTTProvider
+from ai_layer.common.local_stt import LocalSTTConfig, LocalWhisperSTTProvider, LocalSTTError
 from ai_layer.models.base_models import SessionMetadata, TimeRange
 from ai_layer.models.speaker_models import SpeakerProfile
 from ai_layer.models.transcription_models import AudioClip
@@ -52,9 +58,32 @@ from ai_layer.storage.factory import create_repository
 from ai_layer.transcription.transcript_parser import TranscriptParser
 from dsp import DSPConfig, DSPPipeline
 from dsp.diarization import MockDiarizer
+from dsp.exceptions import DSPError
+import yaml
 
 CONFIG_PATH = "configs/ai_layer_config.yaml"
 WORKSPACE_ID = "ws_engineering"
+
+
+def load_dsp_config() -> DSPConfig:
+    """Load acoustic configuration separately from the AI layer."""
+    values = yaml.safe_load(Path(CONFIG_PATH).read_text(encoding="utf-8"))
+    return DSPConfig.from_mapping(values.get("dsp", {}))
+
+
+def load_local_stt_config() -> LocalSTTConfig:
+    values = yaml.safe_load(Path(CONFIG_PATH).read_text(encoding="utf-8"))
+    return LocalSTTConfig(**values.get("local_stt", {}))
+
+
+def local_models_available() -> bool:
+    """A lightweight availability probe, not an inference accuracy claim."""
+    try:
+        load_dsp_config().local_model.validate_assets()
+        load_local_stt_config().validate_assets()
+        return importlib.util.find_spec("sherpa_onnx") is not None
+    except (DSPError, LocalSTTError):
+        return False
 
 
 class AudioFileAppHandler(SimpleHTTPRequestHandler):
@@ -67,9 +96,9 @@ class AudioFileAppHandler(SimpleHTTPRequestHandler):
         if path in {"/dsp-explainer", "/dsp-explainer.html"}:
             return self._serve_file(Path("web/dsp-explainer.html"), "text/html")
         if path.startswith("/web/"):
-            rel_path = path.lstrip("/web/")
-            target = Path("web") / rel_path
-            if target.exists() and target.is_file():
+            root = Path("web").resolve()
+            target = (root / urllib.parse.unquote(path.removeprefix("/web/"))).resolve()
+            if target.is_relative_to(root) and target.is_file():
                 content_type = "text/css" if target.suffix == ".css" else "application/javascript"
                 return self._serve_file(target, content_type)
 
@@ -79,6 +108,8 @@ class AudioFileAppHandler(SimpleHTTPRequestHandler):
             return self._handle_get_sessions()
         if path == "/api/memory-graph":
             return self._handle_get_memory_graph()
+        if path.startswith("/api/audio/"):
+            return self._handle_get_clip(path.removeprefix("/api/audio/"))
         if path.startswith("/api/sessions/"):
             session_id = path.replace("/api/sessions/", "").strip()
             return self._handle_get_session_details(session_id)
@@ -89,18 +120,30 @@ class AudioFileAppHandler(SimpleHTTPRequestHandler):
         url = urllib.parse.urlparse(self.path)
         path = url.path
 
-        content_length = int(self.headers.get("Content-Length", 0))
+        try:
+            content_length = int(self.headers.get("Content-Length", 0))
+            if content_length < 0:
+                raise ValueError("Negative content length")
+        except ValueError:
+            self._send_json({"error": "Invalid Content-Length"}, status=400)
+            return
         body = self.rfile.read(content_length) if content_length > 0 else b"{}"
 
         try:
             payload = json.loads(body.decode("utf-8")) if body else {}
-        except Exception:
-            payload = {}
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            self._send_json({"error": "Request body must be valid JSON"}, status=400)
+            return
+        if not isinstance(payload, dict):
+            self._send_json({"error": "Request body must be a JSON object"}, status=400)
+            return
 
         if path == "/api/generate-sample":
             return self._handle_generate_sample()
         if path == "/api/demo-multispeaker":
             return self._handle_multispeaker_demo(payload)
+        if path == "/api/demo-real-audio":
+            return self._handle_real_audio_demo(payload)
         if path == "/api/ingest":
             return self._handle_ingest(payload)
         if path == "/api/upload":
@@ -151,6 +194,7 @@ class AudioFileAppHandler(SimpleHTTPRequestHandler):
             "stt_model": config.stt.model_name,
             "database": config.database.sqlite_path,
             "sessions_count": len(sessions),
+            "local_models_available": local_models_available(),
         })
 
     def _handle_get_sessions(self) -> None:
@@ -174,10 +218,40 @@ class AudioFileAppHandler(SimpleHTTPRequestHandler):
             })
         self._send_json({"sessions": out})
 
+    def _handle_get_clip(self, reference: str) -> None:
+        """Serve only WAV clips listed in a validated session manifest."""
+        parts = reference.split("/")
+        if len(parts) != 2 or not all(re.fullmatch(r"[A-Za-z0-9_-]+", p) for p in parts):
+            self.send_error(404, "Clip not found")
+            return
+        session_id, segment_id = parts
+        manifest = self._load_dsp_manifest(session_id)
+        clip = next((s for s in manifest.get("segments", []) if s["segment_id"] == segment_id), None)
+        if clip:
+            root = (Path("data/dsp_sessions") / session_id / "clips").resolve()
+            target = (root / clip["filename"]).resolve()
+            if target.is_relative_to(root) and target.suffix == ".wav" and target.is_file():
+                return self._serve_file(target, "audio/wav")
+        self.send_error(404, "Clip not found")
+
+    @staticmethod
+    def _load_dsp_manifest(session_id: str) -> dict[str, Any]:
+        """Read optional presentation metadata without exposing filesystem paths."""
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", session_id):
+            return {}
+        path = Path("data/dsp_sessions") / session_id / "web_manifest.json"
+        try:
+            return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+        except (OSError, json.JSONDecodeError):
+            return {}
+
     def _handle_get_session_details(self, session_id: str) -> None:
         config = load_config(CONFIG_PATH)
         repo = create_repository(config)
         meta = repo.load_session_metadata(session_id)
+        if not meta:
+            self._send_json({"error": "Session not found"}, status=404)
+            return
         transcript = repo.load_verified_transcript(session_id)
         report = repo.load_analysis_report(session_id)
         stored_summary = repo.load_session_summary(session_id)
@@ -205,7 +279,8 @@ class AudioFileAppHandler(SimpleHTTPRequestHandler):
         action_items = []
         if report:
             for f in report.facts:
-                facts.append({"fact_id": f.fact_id, "statement": f.statement})
+                facts.append({"fact_id": f.fact_id, "statement": f.statement,
+                              "source_turn_id": f.citation.turn_id})
             for d in report.decisions:
                 decisions.append({
                     "decision_id": d.decision_id,
@@ -251,6 +326,7 @@ class AudioFileAppHandler(SimpleHTTPRequestHandler):
             "decisions": decisions,
             "action_items": action_items,
             "summary": summary_dict,
+            "dsp": self._load_dsp_manifest(session_id),
         })
 
     def _handle_get_memory_graph(self) -> None:
@@ -320,13 +396,39 @@ class AudioFileAppHandler(SimpleHTTPRequestHandler):
         result = self._ingest_audio_file(
             audio_path=path,
             session_title=payload.get("title") or "DSP Multi-Speaker Demo",
-            mode=payload.get("mode") or "mock",
+            mode="mock",
             sync=True,
             dsp_provider="mock",
             mock_speaker_count=3,
             demo_stt=True,
         )
         self._send_json(result)
+
+    def _handle_real_audio_demo(self, payload: dict) -> None:
+        """Run a downloaded conversation with automatic acoustic speaker clustering."""
+        demo = yaml.safe_load(Path(CONFIG_PATH).read_text(encoding="utf-8")).get("real_audio_demo", {})
+        path = Path(demo.get("audio_path", ""))
+        if not path.is_file() or not local_models_available():
+            self._send_json({"error": "Real demo assets are missing. Install requirements-diarization.txt and run python scripts/setup_diarization.py --with-stt --samples."}, status=400)
+            return
+        self._send_json(self._ingest_audio_file(path, session_title=demo.get("title", "Real conversation"),
+                                             mode="mock", dsp_provider="local_model", sync=False))
+
+    def _start_audio_request(self, audio_path: Path, payload: dict, title: str | None = None) -> None:
+        """Validate processing choices and translate domain errors at the HTTP boundary."""
+        try:
+            count = payload.get("num_speakers", -1)
+            if not isinstance(count, int) or isinstance(count, bool):
+                raise ValueError("num_speakers must be an integer, or -1 for automatic")
+            result = self._ingest_audio_file(
+                audio_path, session_title=payload.get("title") or title,
+                mode=payload.get("mode"), sync=bool(payload.get("sync", False)),
+                dsp_provider=payload.get("dsp_provider"),
+                num_speakers=count,
+            )
+            self._send_json(result)
+        except (DSPError, LocalSTTError, ValueError, TypeError) as error:
+            self._send_json({"error": str(error)}, status=400)
 
     def _ingest_audio_file(
         self,
@@ -337,11 +439,23 @@ class AudioFileAppHandler(SimpleHTTPRequestHandler):
         dsp_provider: str | None = None,
         mock_speaker_count: int = 2,
         demo_stt: bool = False,
+        num_speakers: int = -1,
     ) -> dict:
-        if mode:
-            os.environ["AI_LAYER_MODE"] = mode
-
         config = load_config(CONFIG_PATH)
+        if mode:
+            if mode not in {"mock", "openai", "gemini"}:
+                raise ValueError("Unknown AI provider")
+            config = replace(config, providers=replace(config.providers, mode=mode))
+        dsp_config = load_dsp_config()
+        if dsp_provider:
+            if dsp_provider not in {"mock", "single_speaker", "local_model"}:
+                raise ValueError("Unknown DSP provider")
+            dsp_config = replace(dsp_config, random_audio_provider=dsp_provider)
+        dsp_config = replace(dsp_config, local_model=replace(dsp_config.local_model, num_speakers=num_speakers))
+        if dsp_config.random_audio_provider == "local_model":
+            dsp_config.local_model.validate_assets()
+            if config.providers.mode == "mock":
+                load_local_stt_config().validate_assets()
         session_id = f"sess_{datetime.now().strftime('%Y%m%d_%H%M%S_%f')}"
         title = session_title or audio_path.stem.replace("_", " ").title()
 
@@ -370,11 +484,11 @@ class AudioFileAppHandler(SimpleHTTPRequestHandler):
         dsp_metrics: dict[str, object] = {"segments": 0, "speaker_ids": []}
 
         def _run_audio_pipeline() -> Any:
-            if audio_path.suffix.lower() == ".wav":
+            if audio_path.suffix.lower() in {".wav", ".mp3", ".m4a", ".mp4", ".webm", ".ogg", ".flac"}:
+                started = perf_counter()
+                repo.update_session_status(session_id, "processing", {"stage": "neural_diarization" if dsp_config.random_audio_provider == "local_model" else "voice_activity_detection", "percent": 15})
                 diarizer = None
-                dsp_config = DSPConfig(random_audio_provider="single_speaker")
-                if dsp_provider == "mock":
-                    dsp_config = DSPConfig(random_audio_provider="mock")
+                if dsp_config.random_audio_provider == "mock":
                     diarizer = MockDiarizer(speaker_count=mock_speaker_count)
 
                 dsp_result = DSPPipeline(
@@ -389,26 +503,54 @@ class AudioFileAppHandler(SimpleHTTPRequestHandler):
                 dsp_metrics["speaker_ids"] = sorted(
                     {segment.preliminary_speaker_id for segment in dsp_result.payload.segments}
                 )
+                manifest = {
+                    "fixture": demo_stt,
+                    "analysis_mode": config.providers.mode,
+                    "stt_provider": "scripted_fixture" if demo_stt else ("local_whisper" if dsp_config.random_audio_provider == "local_model" and config.providers.mode == "mock" else config.providers.mode),
+                    "speaker_provider": dsp_config.random_audio_provider,
+                    "speaker_count_mode": "automatic" if num_speakers == -1 else "provided",
+                    "cluster_threshold": dsp_config.local_model.cluster_threshold if dsp_config.random_audio_provider == "local_model" else None,
+                    "dsp_elapsed_seconds": perf_counter() - started,
+                    "sample_rate": dsp_result.payload.sample_rate,
+                    "channels": dsp_result.payload.channels,
+                    "duration_seconds": dsp_result.payload.duration_seconds,
+                    "warnings": dsp_result.payload.warnings,
+                    "segments": [
+                        {
+                            "segment_id": s.segment_id,
+                            "filename": Path(s.clip_path).name,
+                            "start_time": s.start_time,
+                            "end_time": s.end_time,
+                            "speaker_id": s.preliminary_speaker_id,
+                            "speaker_source": s.speaker_source,
+                            "is_overlap": s.is_overlap,
+                        } for s in dsp_result.payload.segments
+                    ],
+                }
+                manifest_path = Path("data/dsp_sessions") / session_id / "web_manifest.json"
+                manifest_path.parent.mkdir(parents=True, exist_ok=True)
+                manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
                 stt_provider = MultiSpeakerDemoSTTProvider() if demo_stt else None
-                orchestrator = AILayerOrchestrator.from_config_file(
-                    CONFIG_PATH,
+                if not demo_stt and dsp_config.random_audio_provider == "local_model" and config.providers.mode == "mock":
+                    stt_provider = LocalWhisperSTTProvider(load_local_stt_config())
+                orchestrator = AILayerOrchestrator(
+                    config,
                     stt_provider=stt_provider,
-                    enable_storage=True,
+                    repository=repo,
                 )
-                return orchestrator.process_dsp_payload(
-                    payload=dsp_result.payload,
-                    session_title=title,
-                    workspace_id=WORKSPACE_ID,
+                result = orchestrator.process_dsp_payload(
+                    payload=dsp_result.payload, session_title=title, workspace_id=WORKSPACE_ID,
                 )
+                manifest["pipeline_elapsed_seconds"] = perf_counter() - started
+                manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+                return result
 
             clips: list[AudioClip] = []
             stt = create_stt_provider(config)
             segments = stt.transcribe_file_segments(str(audio_path))
-            speaker_idx = 1
             for idx, seg in enumerate(segments, start=1):
                 clip_id = f"clip_{session_id}_{idx:03d}"
-                spk = seg.get("speaker_id") or f"Speaker_{speaker_idx}"
-                speaker_idx = (speaker_idx % 3) + 1
+                spk = seg.get("speaker_id") or "SPK_UNKNOWN"
                 clips.append(
                     AudioClip(
                         clip_id=clip_id,
@@ -463,16 +605,11 @@ class AudioFileAppHandler(SimpleHTTPRequestHandler):
     def _handle_ingest(self, payload: dict) -> None:
         audio_file = payload.get("file_path", "sample_meeting.wav")
         audio_path = Path(audio_file)
-        if not audio_path.exists():
-            generate_synthetic_acoustic_wav(audio_path)
+        if not audio_path.is_file():
+            self._send_json({"error": "Audio file not found. Upload a file or generate a sample first."}, status=400)
+            return
 
-        res = self._ingest_audio_file(
-            audio_path=audio_path,
-            session_title=payload.get("title"),
-            mode=payload.get("mode"),
-            sync=bool(payload.get("sync", False)),
-        )
-        self._send_json(res)
+        self._start_audio_request(audio_path, payload)
 
     def _handle_upload(self, payload: dict) -> None:
         audio_base64 = payload.get("audio_base64")
@@ -496,13 +633,7 @@ class AudioFileAppHandler(SimpleHTTPRequestHandler):
             self._send_json({"error": f"Failed to decode audio: {exc}"}, status=400)
             return
 
-        res = self._ingest_audio_file(
-            audio_path=target_path,
-            session_title=payload.get("title") or f"Uploaded {safe_name}",
-            mode=payload.get("mode"),
-            sync=bool(payload.get("sync", False)),
-        )
-        self._send_json(res)
+        self._start_audio_request(target_path, payload, f"Uploaded {safe_name}")
 
     def _handle_fetch_audio(self, payload: dict) -> None:
         url = payload.get("url")
@@ -531,13 +662,7 @@ class AudioFileAppHandler(SimpleHTTPRequestHandler):
             self._send_json({"error": f"Failed to download audio: {exc}"}, status=400)
             return
 
-        res = self._ingest_audio_file(
-            audio_path=target_path,
-            session_title=payload.get("title") or f"Fetched Audio: {target_path.name}",
-            mode=payload.get("mode"),
-            sync=bool(payload.get("sync", False)),
-        )
-        self._send_json(res)
+        self._start_audio_request(target_path, payload, f"Fetched Audio: {target_path.name}")
 
     def _handle_analyze_transcript(self, payload: dict) -> None:
         transcript_text = payload.get("transcript_text", "").strip()

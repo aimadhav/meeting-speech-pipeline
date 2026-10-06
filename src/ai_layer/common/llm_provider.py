@@ -15,21 +15,23 @@ class MockLLMProvider:
     """Deterministic LLM mock for tests and offline development."""
 
     def generate_text(self, prompt: str) -> str:
-        if "summarize" in prompt.lower() or "summary" in prompt.lower():
-            return "Session summary generated from transcript and extracted insights."
-        if "answer" in prompt.lower():
+        instruction = prompt.partition("\n")[0].lower()
+        if "summarize" in instruction or "summary" in instruction:
+            excerpt = re.search(r"Transcript excerpt:\s*(.+)", prompt)
+            return "Offline extractive overview: " + excerpt.group(1) if excerpt else "Offline summary: no transcript excerpt supplied."
+        if "answer" in instruction:
             lowered = prompt.lower()
             if "evidence:" in lowered:
                 idx = lowered.find("evidence:") + len("evidence:")
                 rest = prompt[idx:].split("If the evidence")[0]
                 lines = [line.strip().lstrip("- ").strip() for line in rest.splitlines() if line.strip().startswith("-")]
                 if lines:
-                    return "Based on the conversation: " + "; ".join(lines[:3]) + "."
-            return "Based on the conversation records, the team agreed on the discussed topic."
+                    return "Based on the conversation: " + "; ".join(lines[:3]).rstrip(".") + "."
+            return "The supplied evidence does not contain this information."
         return "Mock LLM response."
 
     def generate_structured_json(self, prompt: str) -> dict[str, Any]:
-        lowered = prompt.lower()
+        lowered = prompt.partition("\n")[0].lower()
 
         if "query intent" in lowered or "analyze intent" in lowered:
             query_line = ""
@@ -70,41 +72,21 @@ class MockLLMProvider:
             }
 
         if "identity cue" in lowered or "self_intro" in lowered or "introduction" in lowered:
-            return {
-                "cues": [
-                    {
-                        "cue_type": "self_intro",
-                        "detected_name": "Sarah",
-                        "target_speaker_id": "Speaker_2",
-                        "source_turn_id": "turn_2",
-                        "confidence": 0.9,
-                    }
-                ]
-            }
+            cues = []
+            for turn_id, speaker, text in self._dialogue_rows(prompt):
+                intro = re.search(r"\b(?:I'm|I am)\s+([A-Z][a-z]+)\b", text)
+                if intro:
+                    cues.append({"cue_type": "self_intro", "detected_name": intro.group(1),
+                                 "target_speaker_id": speaker, "source_turn_id": turn_id,
+                                 "confidence": 0.9})
+            return {"cues": cues}
 
-        if "structured conversation intelligence" in lowered or ("facts" in lowered and "decisions" in lowered and "action items" in lowered):
+        if "structured conversation intelligence" in lowered:
+            dialogue = "\n".join(f"[{t}] {s}: {text}" for t, s, text in self._dialogue_rows(prompt))
             return {
-                "facts": [
-                    {
-                        "statement": "The client renewed the annual contract on Monday.",
-                        "turn_id": "turn_2",
-                    }
-                ],
-                "decisions": [
-                    {
-                        "decision": "The team decided to reschedule the launch date to October 15.",
-                        "agreed_by": ["Sarah", "Alex"],
-                        "turn_id": "turn_3",
-                    }
-                ],
-                "action_items": [
-                    {
-                        "task_description": "Prepare the slide deck",
-                        "assignee_name": "David",
-                        "deadline": "Friday",
-                        "turn_id": "turn_4",
-                    }
-                ],
+                "facts": self.generate_structured_json("Extract facts\n" + dialogue).get("facts", []),
+                "decisions": self.generate_structured_json("Extract decisions\n" + dialogue).get("decisions", []),
+                "action_items": self.generate_structured_json("Extract action items\n" + dialogue).get("action_items", []),
             }
 
         if "extract facts" in lowered or "factual" in lowered:
@@ -113,21 +95,12 @@ class MockLLMProvider:
                 match = re.search(r"\[(turn_\w+)\]\s*([^:]+):\s*(.*)", line)
                 if match:
                     t_id, spk, text = match.group(1), match.group(2).strip(), match.group(3).strip()
-                    if any(w in text.lower() for w in ["renewed", "tested", "operated", "verified", "calibrated", "threshold", "contract"]):
+                    if any(w in text.lower() for w in ["renewed", "tested", "operated", "verified", "calibrated", "threshold", "contract", "is complete", "tests are passing"]):
                         facts.append({
                             "statement": text,
                             "turn_id": t_id,
                         })
-            if facts:
-                return {"facts": facts}
-            return {
-                "facts": [
-                    {
-                        "statement": "The client renewed the annual contract on Monday.",
-                        "turn_id": "turn_2",
-                    }
-                ]
-            }
+            return {"facts": facts}
 
         if "extract decisions" in lowered:
             decisions = []
@@ -135,23 +108,13 @@ class MockLLMProvider:
                 match = re.search(r"\[(turn_\w+)\]\s*([^:]+):\s*(.*)", line)
                 if match:
                     t_id, spk, text = match.group(1), match.group(2).strip(), match.group(3).strip()
-                    if any(w in text.lower() for w in ["decid", "agreed", "confirmed", "scheduled", "launch"]):
+                    if any(w in text.lower() for w in ["decid", "agreed", "confirmed", "scheduled"]):
                         decisions.append({
                             "decision": text,
-                            "agreed_by": [spk] if "i " in text.lower() else ["team", spk],
+                            "agreed_by": [spk],
                             "turn_id": t_id,
                         })
-            if decisions:
-                return {"decisions": decisions}
-            return {
-                "decisions": [
-                    {
-                        "decision": "The team decided to reschedule the launch date to October 15.",
-                        "agreed_by": ["Sarah", "Alex"],
-                        "turn_id": "turn_3",
-                    }
-                ]
-            }
+            return {"decisions": decisions}
 
         if "extract action items" in lowered:
             items = []
@@ -172,18 +135,7 @@ class MockLLMProvider:
                             "deadline": deadline,
                             "turn_id": t_id,
                         })
-            if items:
-                return {"action_items": items}
-            return {
-                "action_items": [
-                    {
-                        "task_description": "Prepare the slide deck",
-                        "assignee_name": "David",
-                        "deadline": "Friday",
-                        "turn_id": "turn_4",
-                    }
-                ]
-            }
+            return {"action_items": items}
 
         if "normalize" in lowered:
             match = re.search(r"statement:\s*(.+)", prompt, re.IGNORECASE)
@@ -201,3 +153,10 @@ class MockLLMProvider:
                 pass
 
         return {}
+
+    @staticmethod
+    def _dialogue_rows(prompt: str) -> list[tuple[str, str, str]]:
+        """Extract only supplied transcript lines; never invent fixture evidence."""
+        return [(m.group(1), m.group(2).strip(), m.group(3).strip())
+                for line in prompt.splitlines()
+                if (m := re.match(r"\[(turn_\w+)\]\s*([^:]+):\s*(.*)", line))]

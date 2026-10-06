@@ -20,7 +20,7 @@ def _dummy_turns() -> list[VerifiedTurn]:
             turn_id="turn_1",
             speaker_id="spk_sarah",
             speaker_name="Sarah",
-            text="Let's reschedule the launch to October 15.",
+            text="We agreed to reschedule the launch to October 15.",
             time_range=TimeRange(0.0, 3.0),
         ),
         VerifiedTurn(
@@ -248,7 +248,7 @@ def test_orchestrator_progressive_pipeline(tmp_path: Path):
     )
 
     transcript_text = """
-    Sarah: Let's reschedule the launch date to October 15.
+    Sarah: We agreed to reschedule the launch date to October 15.
     Alex: I will prepare the slide deck by Friday.
     """
 

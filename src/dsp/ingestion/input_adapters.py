@@ -44,7 +44,7 @@ class WavInputAdapter:
 class MediaInputAdapter:
     """Describe audio/media inputs and convert them to WAV through FFmpeg."""
 
-    SUPPORTED_SUFFIXES = {".wav", ".mp3", ".m4a", ".mp4"}
+    SUPPORTED_SUFFIXES = {".wav", ".mp3", ".m4a", ".mp4", ".webm", ".ogg", ".flac"}
 
     def __init__(self, output_dir: Path | None = None) -> None:
         self.output_dir = Path(output_dir) if output_dir else None

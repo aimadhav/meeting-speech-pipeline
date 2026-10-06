@@ -48,10 +48,10 @@ class MultiSpeakerDemoSTTProvider:
     """
 
     _SCRIPT: tuple[str, ...] = (
-        "Alex: Welcome everyone. Let's review the release plan.",
-        "Sarah: The backend migration is complete and the tests are passing.",
-        "David: I will finish the security review by Friday.",
-        "Alex: Great. We agreed to target the October 15 release.",
+        "Welcome everyone. Let's review the release plan.",
+        "The backend migration is complete and the tests are passing.",
+        "I will finish the security review by Friday.",
+        "Great. We agreed to target the October 15 release.",
     )
 
     def transcribe_clip(self, clip: AudioClip) -> str:

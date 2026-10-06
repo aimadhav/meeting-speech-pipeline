@@ -25,9 +25,11 @@ from dsp.diarization import DiarizationProvider, MockDiarizer, SingleSpeakerDiar
 from dsp.ingestion.audio_loader import load_wav
 from dsp.ingestion.input_adapters import GoogleMeetArtifactAdapter, MediaInputAdapter
 from dsp.meet.transcript_parser import parse_transcript
-from dsp.preprocessing.normalizer import normalize_peak, resample_linear, to_mono
+from dsp.preprocessing.normalizer import normalize_peak, resample_linear, resample_antialiased, to_mono
 from dsp.timeline import TimelineBuilder
 from dsp.vad.energy_vad import EnergyVAD
+from dsp.diarization.config import LocalDiarizationConfig
+from dsp.exceptions import DiarizationConfigurationError
 
 
 @dataclass(frozen=True)
@@ -36,7 +38,8 @@ class DSPConfig:
 
     canonical_sample_rate: int = 16_000
     input_mode: Literal["auto", "google_meet", "audio_file"] = "auto"
-    random_audio_provider: Literal["mock", "single_speaker"] = "single_speaker"
+    random_audio_provider: Literal["mock", "single_speaker", "local_model"] = "single_speaker"
+    local_model: LocalDiarizationConfig = field(default_factory=LocalDiarizationConfig)
     meet_transcript_preferred: bool = True
     overlap_detection_enabled: bool = True
     source_separation_enabled: bool = False
@@ -51,11 +54,18 @@ class DSPConfig:
     vad_noise_floor_percentile: float = 10.0
     vad_noise_margin_db: float = 3.0
 
+    def __post_init__(self) -> None:
+        if self.random_audio_provider not in {"mock", "single_speaker", "local_model"}:
+            raise DiarizationConfigurationError("Unknown diarization provider")
+        if self.canonical_sample_rate != 16000:
+            raise DiarizationConfigurationError("The canonical audio contract requires 16000 Hz")
+
     @classmethod
     def from_mapping(cls, values: dict[str, object]) -> "DSPConfig":
         """Build configuration from the ``dsp`` section of project config."""
 
         return cls(
+            local_model=LocalDiarizationConfig.from_mapping(dict(values.get("local_model", {}))),
             canonical_sample_rate=int(values.get("canonical_sample_rate", 16_000)),
             input_mode=str(values.get("input_mode", "auto")),  # type: ignore[arg-type]
             random_audio_provider=str(values.get("random_audio_provider", "single_speaker")),  # type: ignore[arg-type]
@@ -165,6 +175,8 @@ class DSPPipeline:
         speech = self._vad.detect(audio)
         diarized = self._diarization_provider.diarize(audio, speech)
         segments, warnings = self._timeline.validate(diarized, audio.duration_seconds)
+        if self.config.random_audio_provider == "local_model":
+            warnings.append("Speaker labels are acoustic estimates, not identities. Model confidence is unavailable (stored as 0). Overlap clips contain the original mixed audio; source separation is not enabled.")
         clipped = write_clips(audio, segments, output_dir / input_info.session_id / "clips")
         return self._result(
             input_info=input_info,
@@ -223,12 +235,18 @@ class DSPPipeline:
             raise ValueError("Audio path is required for audio processing")
         audio = load_wav(path)
         audio = to_mono(audio)
-        audio = resample_linear(audio, self.config.canonical_sample_rate)
+        resampler = resample_antialiased if self.config.random_audio_provider == "local_model" else resample_linear
+        audio = resampler(audio, self.config.canonical_sample_rate)
         return normalize_peak(audio)
 
     def _create_diarizer(self) -> DiarizationProvider:
         if self.config.random_audio_provider == "mock":
             return MockDiarizer()
+        if self.config.random_audio_provider == "local_model":
+            # Composition root only: domain algorithms depend on the backend protocol.
+            from dsp.diarization.adapters.sherpa_backend import SherpaSpeakerBackend
+            from dsp.diarization.services.local_provider import LocalModelDiarizer
+            return LocalModelDiarizer(SherpaSpeakerBackend(self.config.local_model))
         return SingleSpeakerDiarizer()
 
     def _result(

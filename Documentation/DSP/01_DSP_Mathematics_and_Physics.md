@@ -424,3 +424,131 @@ The mathematical story is:
 > time relationships become speech timestamps; timestamps connect audio to
 > transcription and analysis.
 
+## 16. The implemented real multi-speaker path (October 2026)
+
+The repository now offers a real CPU diarizer, separately from the one-speaker
+fallback and deterministic fixture. It is not a hand-written MFCC classifier.
+It composes a learned speech-segmentation model, a learned voice-embedding model,
+and hierarchical clustering through an injected inference backend.
+
+### Speech segmentation: beyond energy alone
+
+Energy VAD uses a rule such as
+
+\[
+\operatorname{RMS}(x)=\sqrt{\frac{1}{N}\sum_{n=0}^{N-1}x[n]^2},\qquad
+20\log_{10}(\operatorname{RMS}(x)+\epsilon)>\theta.
+\]
+
+It asks whether a frame is loud enough, not whether two frames sound like the
+same person. Loud music can pass this rule; quiet speech can fail it.
+
+The local segmentation model instead estimates voice activity from learned
+patterns over overlapping audio windows. Energy-VAD output remains available
+as a diagnostic but does not discard audio before neural inference. This is
+why an empty energy-VAD result does not force an empty neural timeline.
+
+### Voice embeddings: a numerical description, not a name
+
+For a detected voice region, an embedding network maps acoustic features to
+a vector:
+
+\[
+e=f_\phi(x_{\text{region}})\in\mathbb{R}^{d}.
+\]
+
+The learned parameters \(\phi\) come from the downloaded model. We do not train
+this network on the test recording. Ideally, the same voice produces nearby
+vectors despite different words; different voices produce more distant ones.
+Background noise, a very short region, and overlap can break that ideal.
+
+The embedding summarizes vocal acoustics: timbre and patterns of spectral
+energy, not just pitch. People with similar pitch need not be the same speaker.
+No coordinate of this vector means “Alice.” A cluster remains anonymous unless
+a separate, authorized identity mechanism supplies evidence.
+
+### Cosine distance and hierarchical clustering
+
+Normalize each vector and compare its direction:
+
+\[
+\hat e_i=\frac{e_i}{\|e_i\|_2},\qquad
+d(i,j)=\max(0,1-\hat e_i^T\hat e_j).
+\]
+
+For a simple illustration, \((1,0)\) and \((0.98,0.02)\) point almost the same
+way, whereas \((1,0)\) and \((0,1)\) do not. Actual embeddings have many more
+dimensions; these two-dimensional arrows are only intuition.
+
+The selected runtime uses complete-linkage hierarchical clustering: group
+distance is the maximum pairwise distance between members. It cuts the merge
+tree at the configured threshold, or at a supplied number of groups. A larger
+threshold permits more merging; a smaller one produces more fragments.
+[Runtime implementation](https://github.com/k2-fsa/sherpa-onnx/blob/master/sherpa-onnx/csrc/fast-clustering.cc).
+
+Our development tests moved the threshold from `0.5` to `0.9` after finding
+speaker over-splitting. This is calibration on a small collection, not a
+mathematical guarantee. An explicit known count constrains clustering; it must
+not be reported as automatic count detection. The mathematical grouping does
+not prove a person's identity or generate calibrated speaker confidence.
+
+### Why anti-alias filtering matters
+
+For a new sample rate of 16 kHz, the Nyquist limit is 8 kHz. Simply discarding
+samples can fold higher-frequency components into that range. For example,
+a 12-kHz component can alias into a misleading 4-kHz component.
+
+The real-model path therefore uses polyphase resampling, including a low-pass
+filter. Conceptually the filter performs
+
+\[
+y[n]=\sum_k h[k]x[n-k]
+\]
+
+before the downsampling part. The ratio is reduced by the greatest common
+divisor of the source and destination rates. This retains duration while
+preventing much of the unwanted high-frequency folding. A unit test verifies
+strong attenuation of a 12-kHz sinusoid when converting 48 kHz to 16 kHz.
+
+### Overlap is not separation
+
+When predicted intervals \([a,b)\) and \([c,d)\) intersect, their shared duration
+is
+
+\[
+\max(0,\min(b,d)-\max(a,c)).
+\]
+
+The timeline preserves both labels and marks overlap. Cropping a mono mixture
+does not extract one voice from it: both overlapping clips can contain both
+people. The UI uses separate lanes and hatching to make that limitation visible.
+Whisper can omit or confuse a voice there; source separation is not implemented.
+
+### Measuring diarization error honestly
+
+Speaker labels are arbitrary. First find the global one-to-one label mapping
+that maximizes reference/prediction overlap. Then score intervals between all
+reference and predicted boundaries. At a moment with \(R\) reference speakers,
+\(H\) predicted speakers, and \(C\) correctly mapped active speakers:
+
+\[
+M=\max(0,R-H),\quad F=\max(0,H-R),\quad E=\min(R,H)-C.
+\]
+
+Integrate each quantity over time and divide by reference speaker-time:
+
+\[
+\mathrm{DER}=\frac{\int M\,dt+\int F\,dt+\int E\,dt}{\int R\,dt}.
+\]
+
+Two people speaking for one second contribute two reference speaker-seconds.
+Our zero-collar measurement on the annotated 30-second example was 5.99%,
+versus 49.57% for the one-speaker fallback. Adding a ±250-ms boundary collar
+excludes near-boundary evaluation time and produces a much more forgiving
+score. It must always be disclosed; it is not the same experiment.
+
+DER is not word error rate. DER measures speaker/time attribution; WER measures
+inserted, deleted, or substituted words against an independently checked text
+reference. We have not measured WER for the downloaded English conversation.
+See `06_Real_Multispeaker_Validation.md` for sources, raw report locations,
+robustness results, and the limitations of the development sample collection.

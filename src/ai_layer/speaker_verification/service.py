@@ -68,7 +68,11 @@ class SpeakerVerificationService:
                 turn_counter += 1
 
         # Step 2: Extract identity cues and resolve identities
-        cues = self._cue_extractor.extract_cues_from_turns(processed_turns)
+        # Acoustic cluster labels are not identities. With no registered profiles,
+        # keep them anonymous even if noisy STT says "I am very ..." or a name.
+        identity_turns = [turn for turn in processed_turns
+                          if registered_profiles or not turn.speaker_id.startswith("SPEAKER_")]
+        cues = self._cue_extractor.extract_cues_from_turns(identity_turns) if identity_turns else []
         preliminary_ids = list({t.speaker_id for t in processed_turns})
         speaker_names, _, reassignments = self._identity_resolver.resolve_identities(
             cues,

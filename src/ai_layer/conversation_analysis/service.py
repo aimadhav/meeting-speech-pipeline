@@ -321,14 +321,4 @@ class ConversationAnalysisService:
                     )
                 )
 
-        # Ensure at least some extracted context if turns exist but didn't match triggers
-        if not facts and turns:
-            facts.append(
-                ExtractedFact(
-                    fact_id=f"fact_{session_id}_1",
-                    statement=turns[0].text.strip(),
-                    citation=self._citation_linker.link_citation(turns[0]),
-                )
-            )
-
         return facts, decisions, action_items

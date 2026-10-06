@@ -14,6 +14,8 @@ import argparse
 import os
 import sys
 import uuid
+import json
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -27,6 +29,8 @@ if sys.prefix == getattr(sys, "base_prefix", sys.prefix):
 
 # Add src to sys.path
 sys.path.insert(0, str(Path(__file__).parent / "src"))
+if (Path(__file__).parent / ".runtime-deps").is_dir():
+    sys.path.insert(0, str(Path(__file__).parent / ".runtime-deps"))
 
 try:
     from dotenv import load_dotenv
@@ -34,7 +38,10 @@ try:
 except ImportError:
     pass
 
-from ai_layer.audio_ingestion.audio_segmenter import AudioSegmenter
+import yaml
+from dsp import DSPConfig, DSPPipeline
+from dsp.exceptions import DSPError
+from ai_layer.common.local_stt import LocalSTTConfig, LocalWhisperSTTProvider, LocalSTTError
 from ai_layer.audio_ingestion.sample_generator import (
     generate_real_speech_wav,
     generate_synthetic_acoustic_wav,
@@ -96,50 +103,31 @@ def cmd_ingest(args: argparse.Namespace) -> None:
 
     # Step 1: Segmentation
     print("[1/4] Segmenting audio into speech clips with Voice Activity Detection (VAD)...")
-    segmenter = AudioSegmenter()
-    clips_dir = Path("data/clips")
-    clips = segmenter.segment_wav(
-        wav_path=audio_path,
-        output_dir=clips_dir,
-        session_id=session_id,
-    )
-    print(f"[+] Sliced into {len(clips)} discrete speech segments.")
-
-    # Known speaker registry (contacts)
-    known_speakers = [
-        SpeakerProfile(speaker_id="spk_sarah", canonical_name="Sarah", aliases=["Sara", "Sarah Chen"]),
-        SpeakerProfile(speaker_id="spk_alex", canonical_name="Alex", aliases=["Alexander"]),
-        SpeakerProfile(speaker_id="spk_david", canonical_name="David", aliases=["Dave"]),
-    ]
-
-    session_metadata = SessionMetadata(
-        session_id=session_id,
-        session_title=session_title,
-        recorded_at=datetime.now(UTC).isoformat(),
-        participant_ids=["Speaker_1", "Speaker_2", "Speaker_3"],
-        project_id=args.project,
-    )
+    values = yaml.safe_load(Path(config_path).read_text(encoding="utf-8"))
+    dsp_config = DSPConfig.from_mapping(values.get("dsp", {}))
+    dsp_config = replace(dsp_config, random_audio_provider=args.dsp_provider or dsp_config.random_audio_provider,
+                         local_model=replace(dsp_config.local_model, num_speakers=args.num_speakers))
+    dsp_result = DSPPipeline(dsp_config).process_audio_file(audio_path, "data/dsp_sessions", session_id)
+    manifest = dsp_result.payload.to_dict()
+    (Path("data/dsp_sessions") / session_id / "payload.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    print(f"[+] {len(dsp_result.payload.segments)} clips; {len({s.preliminary_speaker_id for s in dsp_result.payload.segments})} anonymous speaker labels ({dsp_config.random_audio_provider}).")
 
     # Step 2: Initialize Orchestrator with SQLite storage
     print("[2/4] Initializing AI Layer pipeline...")
-    orchestrator = AILayerOrchestrator.from_config_file(config_path, enable_storage=True)
+    stt = None
+    if dsp_config.random_audio_provider == "local_model" and config.providers.mode == "mock":
+        stt = LocalWhisperSTTProvider(LocalSTTConfig(**values.get("local_stt", {})))
+        print("[*] Real offline Whisper STT; analysis uses deterministic offline heuristics.")
+    orchestrator = AILayerOrchestrator(config, stt_provider=stt, repository=create_repository(config))
 
     # Step 3: End-to-End Processing
     print("[3/4] Transcribing clips, verifying speakers, and extracting insights...")
-    result = orchestrator.process_audio_session(
-        session_metadata=session_metadata,
-        clips=clips,
-        known_speakers=known_speakers,
-    )
+    result = orchestrator.process_dsp_payload(dsp_result.payload, session_title=session_title,
+                                             workspace_id=workspace_id, project_id=args.project)
 
     # Step 4: Save to Database
     print("[4/4] Persisting knowledge units and relationships to SQLite...")
-    orchestrator.save_session_result(
-        workspace_id=workspace_id,
-        session_metadata=session_metadata,
-        result=result,
-        audio_path=str(audio_path),
-    )
+    # process_dsp_payload() already persists through the configured repository.
 
     print("\n" + "=" * 80)
     print("  INGESTION & ANALYSIS COMPLETED")
@@ -387,6 +375,8 @@ def main() -> None:
     p_ingest.add_argument("--workspace", default="ws_engineering", help="Target workspace ID")
     p_ingest.add_argument("--session-id", help="Explicit session ID")
     p_ingest.add_argument("--mode", choices=["mock", "openai", "gemini"], help="Override provider mode")
+    p_ingest.add_argument("--dsp-provider", choices=["local_model", "single_speaker", "mock"], help="Acoustic speaker provider; local_model recognizes voice groups")
+    p_ingest.add_argument("--num-speakers", type=int, default=-1, help="Known count, or -1 for automatic clustering")
     p_ingest.set_defaults(func=cmd_ingest)
 
     # analyze-transcript
@@ -418,7 +408,10 @@ def main() -> None:
     p_show.set_defaults(func=cmd_show_session)
 
     args = parser.parse_args()
-    args.func(args)
+    try:
+        args.func(args)
+    except (DSPError, LocalSTTError) as error:
+        parser.exit(1, f"Processing error: {error}\n")
 
 
 if __name__ == "__main__":

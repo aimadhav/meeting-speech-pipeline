@@ -76,6 +76,8 @@ tmp/
 temp/
 .cache/
 .pytest_cache/
+.test-deps/
+.runtime-deps/
 .coverage
 htmlcov/
 

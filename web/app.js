@@ -3,6 +3,70 @@
 let currentSessionId = null;
 let activeSourceTab = 'source-upload';
 let activeQueryScope = 'current';
+let noticeTimeout = null;
+let modalTrigger = null;
+let chatSessionId = null;
+
+function showNotice(message, isError = false) {
+  const notice = document.getElementById('workspace-notice');
+  if (!notice) return;
+  clearTimeout(noticeTimeout);
+  notice.textContent = message;
+  notice.classList.toggle('error', isError);
+  notice.hidden = false;
+  noticeTimeout = setTimeout(() => { notice.hidden = true; }, 8000);
+}
+
+function displayTime(seconds) {
+  const value = Number.isFinite(Number(seconds)) ? Math.max(0, Number(seconds)) : 0;
+  return `${Math.floor(value / 60).toString().padStart(2, '0')}:${(value % 60).toFixed(1).padStart(4, '0')}`;
+}
+
+function displaySpeaker(name) {
+  const match = /^SPEAKER_(\d+)$/i.exec(name || '');
+  return match ? `Speaker ${Number(match[1]) + 1}` : (name || 'Unknown speaker');
+}
+
+function renderDSP(data) {
+  const dsp = data.dsp || {};
+  const note = document.getElementById('session-provenance');
+  const container = document.getElementById('audio-timeline');
+  note.hidden = false;
+  if (dsp.fixture) {
+    note.innerHTML = '<strong>Offline integration fixture · not real speaker recognition</strong>Real normalization, energy VAD, timestamping and WAV clipping run on generated signals. Speaker labels are assigned by the mock provider, words are scripted, and insight extraction is deterministic.';
+  } else if (dsp.speaker_provider === 'local_model') {
+    note.innerHTML = `<strong>Real audio · neural speaker detection · ${dsp.stt_provider === 'local_whisper' ? 'offline Whisper' : escapeHtml(dsp.stt_provider || 'configured STT')}</strong>Speakers are grouped by learned voice embeddings (${dsp.speaker_count_mode === 'provided' ? 'you supplied the count' : 'automatic count'}), not assigned in a rotation. ${dsp.analysis_mode === 'mock' ? 'Words are model transcriptions; insights are offline heuristics, not an LLM.' : 'Words and insights use configured providers.'} Labels are estimates, not verified identities. Overlap clips still contain both voices.`;
+  } else if (dsp.analysis_mode === 'mock') {
+    note.innerHTML = '<strong>Offline processing · transcription is mocked</strong>DSP runs on your audio, but these words are placeholders, not a transcription. The single-speaker fallback does not distinguish different people. Configure an STT provider for real words.';
+  } else if (dsp.speaker_provider === 'single_speaker') {
+    note.innerHTML = '<strong>Anonymous single-speaker fallback</strong>Speech regions are detected, but speaker changes are not recognized by this provider. One label does not prove there was only one person.';
+  } else {
+    note.innerHTML = '<strong>Check your source</strong>Speaker labels and transcript text depend on the providers used for this session. Older offline sessions may contain canned fixture results; run a new demo to see the reviewed pipeline.';
+  }
+  const segments = dsp.segments || [];
+  const duration = Number(dsp.duration_seconds);
+  container.hidden = !segments.length || !Number.isFinite(duration) || duration <= 0;
+  if (container.hidden) { container.innerHTML = ''; return; }
+  const speakers = [...new Set(segments.map(s => s.speaker_id))];
+  container.innerHTML = `
+    <div class="timeline-header"><h3>DSP clip timeline</h3><span>${(dsp.sample_rate / 1000).toFixed(0)} kHz · ${dsp.channels === 1 ? 'mono' : `${dsp.channels} channels`} · ${segments.length} clips · ${displayTime(duration)}</span></div>
+    ${speakers.map((speaker, lane) => `<div class="timeline-lane speaker-color-${lane % 5}"><span class="timeline-lane-label">${escapeHtml(displaySpeaker(speaker))}</span><div class="timeline-track" aria-label="${escapeHtml(displaySpeaker(speaker))} speech intervals">${segments.map((s, index) => s.speaker_id !== speaker ? '' : `<button type="button" class="timeline-segment${s.is_overlap ? ' overlap' : ''}" data-clip-index="${index}" style="left:${Math.max(0, s.start_time / duration * 100)}%;width:${Math.max(0, (s.end_time - s.start_time) / duration * 100)}%" aria-label="Play clip ${index + 1}, ${escapeHtml(displaySpeaker(s.speaker_id))}, ${displayTime(s.start_time)} to ${displayTime(s.end_time)}${s.is_overlap ? ', overlap' : ''}" title="${escapeHtml(displaySpeaker(s.speaker_id))} · ${displayTime(s.start_time)}–${displayTime(s.end_time)}">${index + 1}</button>`).join('')}</div></div>`).join('')}
+    <div class="timeline-ticks"><span>00:00.0</span><span>${displayTime(duration / 2)}</span><span>${displayTime(duration)}</span></div>
+    <div class="timeline-legend">${speakers.map((s, i) => `<span class="speaker-color-${i % 5}"><i class="legend-dot"></i>${escapeHtml(displaySpeaker(s))}${dsp.fixture ? ' (fixture)' : ''}</span>`).join('')}<span>Hatching = overlap · grey = no selected clip</span></div>
+    <p class="timeline-help" id="selected-clip-description">Choose a segment to inspect its original timestamps and listen to the generated WAV clip.</p>
+    <audio class="clip-audio" id="clip-player" controls preload="none" aria-label="Selected DSP clip"></audio>`;
+  function selectClip(index, autoplay) {
+    const s = segments[index];
+    const player = document.getElementById('clip-player');
+    player.src = `/api/audio/${encodeURIComponent(data.session_id)}/${encodeURIComponent(s.segment_id)}`;
+    document.getElementById('selected-clip-description').textContent = `Clip ${index + 1} · ${displaySpeaker(s.speaker_id)} · ${displayTime(s.start_time)}–${displayTime(s.end_time)} · label source: ${dsp.fixture ? 'mock diarization' : s.speaker_source}${s.is_overlap ? ' · overlapping interval' : ''}. ${dsp.fixture ? 'This clip contains test tones, not the scripted words below.' : ''}`;
+    if (autoplay) player.play().catch(() => showNotice('Use the audio player to start playback.'));
+  }
+  container.querySelectorAll('[data-clip-index]').forEach(btn => {
+    btn.addEventListener('click', () => selectClip(Number(btn.dataset.clipIndex), true));
+  });
+  selectClip(0, false);
+}
 
 // Upload & Recording State
 let uploadedFileData = null;
@@ -42,6 +106,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   const multiSpeakerDemoBtn = document.getElementById('btn-multispeaker-demo');
   if (multiSpeakerDemoBtn) multiSpeakerDemoBtn.addEventListener('click', handleMultiSpeakerDemo);
+  document.getElementById('btn-real-audio-demo')?.addEventListener('click', handleRealAudioDemo);
 
   const ingestForm = document.getElementById('ingest-form');
   if (ingestForm) ingestForm.addEventListener('submit', handleIngestForm);
@@ -73,7 +138,9 @@ function initTabs() {
       document.querySelectorAll('.tab-pane').forEach(p => p.classList.remove('active'));
 
       btn.classList.add('active');
+      tabButtons.forEach(b => b.setAttribute('aria-current', b === btn ? 'page' : 'false'));
       const target = btn.getAttribute('data-tab');
+      if (target !== 'tab-transcript') document.getElementById('clip-player')?.pause();
       const pane = document.getElementById(target);
       if (pane) pane.classList.add('active');
 
@@ -121,25 +188,30 @@ function initModal() {
   const pasteNavBtn = document.getElementById('btn-paste-transcript-modal');
   const closeBtn = document.getElementById('btn-close-modal');
   const cancelBtn = document.getElementById('btn-cancel-ingest');
+  function openModal(source) {
+    modalTrigger = document.activeElement;
+    modal.style.display = 'flex';
+    document.querySelector('.app-layout').inert = true;
+    document.body.style.overflow = 'hidden';
+    switchSourceTab(source);
+    closeBtn.focus();
+  }
 
   if (openBtn) {
     openBtn.addEventListener('click', () => {
-      modal.style.display = 'flex';
-      switchSourceTab('source-upload');
+      openModal('source-upload');
     });
   }
 
   if (recordNavBtn) {
     recordNavBtn.addEventListener('click', () => {
-      modal.style.display = 'flex';
-      switchSourceTab('source-mic');
+      openModal('source-mic');
     });
   }
 
   if (pasteNavBtn) {
     pasteNavBtn.addEventListener('click', () => {
-      modal.style.display = 'flex';
-      switchSourceTab('source-transcript');
+      openModal('source-transcript');
     });
   }
 
@@ -163,6 +235,16 @@ Alex: Agreed. I will coordinate with DevOps on the deployment rollback strategy.
 
   if (closeBtn) closeBtn.addEventListener('click', closeModal);
   if (cancelBtn) cancelBtn.addEventListener('click', closeModal);
+  modal.addEventListener('keydown', event => {
+    if (event.key === 'Escape') { event.preventDefault(); closeModal(); return; }
+    if (event.key !== 'Tab') return;
+    const items = [...modal.querySelectorAll('button, input, select, textarea, [tabindex="0"]')]
+      .filter(el => !el.disabled && el.getClientRects().length);
+    if (!items.length) return;
+    const first = items[0], last = items[items.length - 1];
+    if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+    if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+  });
 
   // Close on backdrop click
   window.addEventListener('click', (e) => {
@@ -173,6 +255,9 @@ Alex: Agreed. I will coordinate with DevOps on the deployment rollback strategy.
 function closeModal() {
   const modal = document.getElementById('ingest-modal');
   if (modal) modal.style.display = 'none';
+  document.querySelector('.app-layout').inert = false;
+  document.body.style.overflow = '';
+  modalTrigger?.focus();
   if (mediaRecorder && mediaRecorder.state !== 'inactive') {
     stopRecording();
   }
@@ -211,6 +296,13 @@ function initDropzone() {
   dropzone.addEventListener('click', (e) => {
     if (e.target !== clearBtn) {
       fileInput.click();
+    }
+  });
+
+  // Drag over / leave effects
+  dropzone.addEventListener('keydown', event => {
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault(); fileInput.click();
     }
   });
 
@@ -437,8 +529,7 @@ async function loadSystemStatus() {
 function updateStatusBadge(data) {
   const badge = document.getElementById('provider-badge');
   if (badge) {
-    const modelLabel = data.llm_model ? ` (${data.llm_model})` : '';
-    badge.textContent = `${data.mode.toUpperCase()}${modelLabel} | ${data.sessions_count || 0} Sessions`;
+    badge.textContent = data.mode === 'mock' ? 'Offline · no API calls' : `${(data.mode || 'unknown').toUpperCase()} · external provider`;
   }
   const chatEngineLabel = document.getElementById('chat-active-engine');
   if (chatEngineLabel && data.mode) {
@@ -489,6 +580,7 @@ async function loadSessions() {
   const container = document.getElementById('sessions-list-container');
   try {
     const res = await fetch('/api/sessions');
+    if (!res.ok) throw new Error('Unable to fetch sessions');
     const data = await res.json();
     const countBadge = document.getElementById('sessions-count-badge');
     if (countBadge) countBadge.textContent = data.sessions.length;
@@ -500,10 +592,12 @@ async function loadSessions() {
 
     container.innerHTML = '';
     data.sessions.forEach((s, idx) => {
-      const card = document.createElement('div');
+      const card = document.createElement('button');
+      card.type = 'button';
       const isCardActive = currentSessionId ? s.session_id === currentSessionId : idx === 0;
       card.className = `session-card ${isCardActive ? 'active' : ''}`;
       card.setAttribute('data-id', s.session_id);
+      card.setAttribute('aria-pressed', String(isCardActive));
 
       let statusBadgeHtml = '';
       if (s.status === 'processing') {
@@ -515,21 +609,22 @@ async function loadSessions() {
       card.innerHTML = `
         <div class="session-card-title">${escapeHtml(s.title || s.session_id)} ${statusBadgeHtml}</div>
         <div class="session-card-meta">
-          <span>${s.turn_count || 0} turns</span> &bull; 
-          <span>${s.fact_count || 0} facts</span> &bull; 
-          <span>${s.task_count || 0} tasks</span>
+          <span>${s.turn_count || 0} turn${s.turn_count === 1 ? '' : 's'}</span> &bull;
+          <span>${s.fact_count || 0} fact${s.fact_count === 1 ? '' : 's'}</span> &bull;
+          <span>${s.task_count || 0} task${s.task_count === 1 ? '' : 's'}</span>
         </div>
       `;
       card.addEventListener('click', () => {
-        document.querySelectorAll('.session-card').forEach(c => c.classList.remove('active'));
+        document.querySelectorAll('.session-card').forEach(c => { c.classList.remove('active'); c.setAttribute('aria-pressed', 'false'); });
         card.classList.add('active');
+        card.setAttribute('aria-pressed', 'true');
         loadSessionDetails(s.session_id);
       });
       container.appendChild(card);
     });
 
     if (!currentSessionId && data.sessions.length > 0) {
-      loadSessionDetails(data.sessions[0].session_id);
+      await loadSessionDetails(data.sessions[0].session_id);
     }
   } catch (err) {
     container.innerHTML = '<div class="empty-state">Error loading sessions.</div>';
@@ -548,13 +643,14 @@ function renderTranscript(transcript, isProcessing = false) {
       container.innerHTML = '<div class="empty-state">No transcript turns recorded for this session.</div>';
     }
   } else {
+    const speakers = [...new Set(transcript.map(t => t.speaker_id || t.speaker_name))];
     container.innerHTML = transcript.map(turn => `
-      <div class="turn-card">
-        <div class="turn-avatar">${turn.speaker_name ? turn.speaker_name[0].toUpperCase() : 'S'}</div>
+      <div class="turn-card speaker-color-${speakers.indexOf(turn.speaker_id || turn.speaker_name) % 3}">
+        <div class="turn-avatar" aria-hidden="true">${/^SPEAKER_/i.test(turn.speaker_name || '') ? speakers.indexOf(turn.speaker_id || turn.speaker_name) + 1 : escapeHtml((turn.speaker_name || '?')[0].toUpperCase())}</div>
         <div class="turn-content">
           <div class="turn-header">
-            <span class="turn-speaker-name">${escapeHtml(turn.speaker_name)}</span>
-            <span class="turn-timestamp">[${turn.start_ts.toFixed(1)}s - ${turn.end_ts.toFixed(1)}s]</span>
+            <span class="turn-speaker-name">${escapeHtml(displaySpeaker(turn.speaker_name))}</span>
+            <span class="turn-timestamp">${displayTime(turn.start_ts)} – ${displayTime(turn.end_ts)}</span>
           </div>
           <p class="turn-text">${escapeHtml(turn.text)}</p>
         </div>
@@ -579,7 +675,7 @@ function renderDecisions(decisions, isProcessing = false) {
     container.innerHTML = decisions.map(d => `
       <div class="item-card">
         <div class="item-card-title">${escapeHtml(d.decision)}</div>
-        <div class="item-card-meta">Agreed by: ${escapeHtml(d.agreed_by.join(', ') || 'Team')}</div>
+        <div class="item-card-meta">Recorded speaker: ${(d.agreed_by || []).map(s => escapeHtml(displaySpeaker(s))).join(', ') || 'Unknown'}</div>
       </div>
     `).join('');
   }
@@ -601,7 +697,7 @@ function renderTasks(actionItems, isProcessing = false) {
     container.innerHTML = actionItems.map(t => `
       <div class="item-card">
         <div class="item-card-title">${escapeHtml(t.task_description)}</div>
-        <div class="item-card-meta">Assignee: <strong>${escapeHtml(t.assignee_name)}</strong> ${t.deadline ? `&bull; Due: ${escapeHtml(t.deadline)}` : ''}</div>
+        <div class="item-card-meta">Assignee: <strong>${escapeHtml(displaySpeaker(t.assignee_name))}</strong> ${t.deadline ? `&bull; Due: ${escapeHtml(t.deadline)}` : ''}</div>
       </div>
     `).join('');
   }
@@ -623,7 +719,7 @@ function renderFacts(facts, isProcessing = false) {
     container.innerHTML = facts.map(f => `
       <div class="item-card">
         <div class="item-card-title">${escapeHtml(f.statement)}</div>
-        <div class="item-card-meta">Verified Statement</div>
+        <div class="item-card-meta">Extracted statement${f.source_turn_id ? ` · ${escapeHtml(f.source_turn_id)}` : ''}</div>
       </div>
     `).join('');
   }
@@ -720,11 +816,13 @@ function startLivePolling(sessionId) {
     }
 
     try {
-      const res = await fetch(`/api/sessions/${activePollingSessionId}`);
+      const res = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}`);
       if (!res.ok) return;
       const data = await res.json();
+      if (currentSessionId !== sessionId || activePollingSessionId !== sessionId) return;
 
       // Live update sections as they arrive
+      if (data.dsp?.segments?.length && !document.getElementById('clip-player')) renderDSP(data);
       const isProc = data.status === 'processing';
       renderTranscript(data.transcript, isProc);
       renderTasks(data.action_items, isProc);
@@ -743,6 +841,7 @@ function startLivePolling(sessionId) {
       if (data.status === 'completed' || data.status === 'failed') {
         stopLivePolling();
         await loadSessions();
+        if (currentSessionId === sessionId) await loadSessionDetails(sessionId);
       }
     } catch (err) {
       console.warn('Polling error:', err);
@@ -761,17 +860,28 @@ function stopLivePolling() {
 // Load Full Session Details
 async function loadSessionDetails(sessionId) {
   currentSessionId = sessionId;
+  stopLivePolling();
+  const previousPlayer = document.getElementById('clip-player');
+  if (previousPlayer) previousPlayer.pause();
   try {
-    const res = await fetch(`/api/sessions/${sessionId}`);
+    const res = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}`);
     const data = await res.json();
+    if (currentSessionId !== sessionId) return;
+    if (!res.ok) throw new Error(data.error || 'Unable to load session');
+    if (chatSessionId !== data.session_id) {
+      chatSessionId = data.session_id;
+      document.getElementById('chat-history-container').innerHTML = '<div class="chat-message bot"><div class="chat-avatar">AI</div><div class="chat-bubble">Ask about this conversation’s stored evidence. Offline fixture answers are deterministic; real inference requires a configured provider.</div></div>';
+    }
 
     // Update Hero Banner
     document.getElementById('hero-session-id').textContent = data.session_id;
     document.getElementById('hero-session-title').textContent = data.title || data.session_id;
-    document.getElementById('hero-recorded-date').textContent = `Recorded: ${data.recorded_at ? data.recorded_at.split('T')[0] : 'Recent'}`;
+    const recorded = new Date(data.recorded_at);
+    document.getElementById('hero-recorded-date').textContent = Number.isNaN(recorded.getTime()) ? 'Date unavailable' : new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(recorded);
     document.getElementById('hero-turn-count').textContent = `${(data.transcript || []).length} Turns`;
-    const speakers = [...new Set((data.transcript || []).map(t => t.speaker_name))].join(', ');
-    document.getElementById('hero-participants').textContent = `Speakers: ${speakers || 'Processing...'}`;
+    const speakers = [...new Set((data.transcript || []).map(t => t.speaker_id || t.speaker_name))];
+    document.getElementById('hero-participants').textContent = `${speakers.length} speaker label${speakers.length === 1 ? '' : 's'}`;
+    renderDSP(data);
 
     // Render individual sections
     const isProc = data.status === 'processing';
@@ -790,11 +900,13 @@ async function loadSessionDetails(sessionId) {
         startLivePolling(sessionId);
       }
     } else {
-      if (tracker) tracker.style.display = 'none';
+      if (tracker) tracker.style.display = data.status === 'failed' ? 'block' : 'none';
+      if (data.status === 'failed') updateTrackerUI(data);
       stopLivePolling();
     }
   } catch (err) {
     console.error('Error loading session details:', err);
+    if (currentSessionId === sessionId) showNotice(err.message || 'Unable to load session', true);
   }
 }
 
@@ -808,9 +920,10 @@ async function handleGenerateSample() {
   try {
     const res = await fetch('/api/generate-sample', { method: 'POST' });
     const data = await res.json();
-    alert(`Generated audio file: ${data.file_path} (${(data.size_bytes / 1024).toFixed(1)} KB)`);
+    if (!res.ok) throw new Error(data.error || 'Sample generation failed');
+    showNotice(`Sample generated: ${data.file_path} (${(data.size_bytes / 1024).toFixed(1)} KB). Use Upload audio or the server-path input to process it.`);
   } catch (err) {
-    alert('Failed to generate sample audio.');
+    showNotice('Failed to generate sample audio.', true);
     console.error(err);
   } finally {
     btn.disabled = false;
@@ -835,15 +948,39 @@ async function handleMultiSpeakerDemo() {
     currentSessionId = data.session_id;
     await loadSessions();
     await loadSessionDetails(data.session_id);
-    alert(`DSP demo complete: ${data.speaker_ids?.join(', ') || 'multiple speakers'} · ${data.dsp_segments || 0} clips created`);
+    document.getElementById('btn-tab-transcript').click();
+    await loadSystemStatus();
+    showNotice(`Offline fixture complete: ${data.dsp_segments || 0} WAV clips · ${data.speaker_ids?.length || 0} mock speaker labels. Select a timeline segment to listen.`);
   } catch (err) {
     console.error('Multi-speaker demo failed:', err);
-    alert(`Multi-speaker demo failed: ${err.message || err}`);
+    showNotice(`Demo failed: ${err.message || err}`, true);
   } finally {
     if (btn) {
       btn.disabled = false;
-      btn.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="8" cy="8" r="3"/><circle cx="17" cy="8" r="3"/><path d="M2.5 20c.6-3.2 2.5-5 5.5-5s4.9 1.8 5.5 5M12.5 20c.5-2.5 2-4 4.5-4 2.4 0 3.9 1.5 4.5 4"/></svg> Run Multi-Speaker Demo';
+      btn.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="8" cy="8" r="3"/><circle cx="17" cy="8" r="3"/><path d="M2.5 20c.6-3.2 2.5-5 5.5-5s4.9 1.8 5.5 5M12.5 20c.5-2.5 2-4 4.5-4 2.4 0 3.9 1.5 4.5 4"/></svg> Synthetic fixture';
     }
+  }
+}
+
+async function handleRealAudioDemo() {
+  const btn = document.getElementById('btn-real-audio-demo');
+  const original = btn.innerHTML;
+  btn.disabled = true;
+  btn.textContent = 'Starting real conversation…';
+  try {
+    const response = await fetch('/api/demo-real-audio', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}'});
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || 'Real demo failed');
+    currentSessionId = result.session_id;
+    await loadSessions();
+    await loadSessionDetails(result.session_id);
+    document.getElementById('btn-tab-transcript').click();
+    showNotice('Processing real speech locally: automatic speaker detection → WAV clips → Whisper → offline analysis. This can take a minute.');
+  } catch (error) {
+    showNotice(error.message, true);
+  } finally {
+    btn.disabled = false;
+    btn.innerHTML = original;
   }
 }
 
@@ -917,6 +1054,12 @@ async function handleIngestForm(e) {
       title: title,
       mode: mode,
     };
+  }
+
+  if (endpoint !== '/api/analyze-transcript') {
+    payload.dsp_provider = document.getElementById('ingest-dsp-provider').value;
+    const speakerCount = document.getElementById('ingest-speaker-count').value;
+    payload.num_speakers = speakerCount ? Number(speakerCount) : -1;
   }
 
   // =========================================================================
@@ -1157,7 +1300,7 @@ async function loadMemoryGraph() {
                 <strong>Record:</strong> <code>${escapeHtml(l.record_id)}</code> &bull; 
                 <span>${escapeHtml(l.session_id)}</span>
               </div>
-              <div style="color: #cbd5e1;">${escapeHtml(l.details || 'Knowledge updated')}</div>
+              <div class="memory-log-detail">${escapeHtml(l.details || 'Knowledge updated')}</div>
             </div>
           `;
         }).join('');
