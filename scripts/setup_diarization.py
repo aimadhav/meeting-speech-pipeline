@@ -12,6 +12,8 @@ import shutil
 import tarfile
 import tempfile
 import urllib.request
+import zipfile
+import stat
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -68,15 +70,39 @@ def prepare_asset(asset: dict[str, Any], timeout: float) -> None:
                     else:
                         with destination.open("wb") as output:
                             shutil.copyfileobj(source, output)
+    if asset.get("extract_zip_members"):
+        with zipfile.ZipFile(target) as archive:
+            for member_name in asset["extract_zip_members"]:
+                destination = checked_target(str((target.parent / member_name).relative_to(ROOT)))
+                member = archive.getinfo(member_name)
+                if member.is_dir() or stat.S_ISLNK(member.external_attr >> 16):
+                    raise ValueError("Only allowlisted regular runtime/license files may be extracted")
+                with archive.open(member) as source:
+                    if destination.exists():
+                        if hashlib.sha256(source.read()).hexdigest() != sha256(destination):
+                            raise ValueError(f"Existing extracted runtime differs: {destination}")
+                    else:
+                        destination.parent.mkdir(parents=True, exist_ok=True)
+                        with destination.open("wb") as output:
+                            shutil.copyfileobj(source, output)
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--with-stt", action="store_true")
     parser.add_argument("--samples", action="store_true")
+    parser.add_argument("--native", action="store_true", help="Download pinned optional Windows CPU runtime and Nemotron weights; never executes them")
+    parser.add_argument("--embedding-candidates", action="store_true",
+                        help="Download optional TitaNet-Large, WeSpeaker and CAM++ CPU embeddings")
+    parser.add_argument("--manifest", type=Path, default=ROOT / "configs/diarization_assets.json",
+                        help="Checksum-pinned asset manifest")
     args = parser.parse_args()
-    manifest = json.loads((ROOT / "configs/diarization_assets.json").read_text(encoding="utf-8"))
+    manifest = json.loads(args.manifest.read_text(encoding="utf-8"))
     groups = {"diarization"} | ({"stt"} if args.with_stt else set()) | ({"samples"} if args.samples else set())
+    if args.embedding_candidates:
+        groups.add("embedding_candidates")
+    if args.native:
+        groups.add("native")
     for asset in manifest["assets"]:
         if asset["group"] in groups:
             prepare_asset(asset, float(manifest["timeout_seconds"]))

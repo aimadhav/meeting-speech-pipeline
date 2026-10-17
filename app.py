@@ -31,7 +31,7 @@ if sys.prefix == getattr(sys, "base_prefix", sys.prefix):
 # Add src to sys.path
 sys.path.insert(0, str(Path(__file__).parent / "src"))
 if (Path(__file__).parent / ".runtime-deps").is_dir():
-    sys.path.insert(0, str(Path(__file__).parent / ".runtime-deps"))
+    sys.path.append(str(Path(__file__).parent / ".runtime-deps"))
 
 try:
     from dotenv import load_dotenv

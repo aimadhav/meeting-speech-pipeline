@@ -244,8 +244,11 @@ class DSPPipeline:
             return MockDiarizer()
         if self.config.random_audio_provider == "local_model":
             # Composition root only: domain algorithms depend on the backend protocol.
-            from dsp.diarization.adapters.sherpa_backend import SherpaSpeakerBackend
             from dsp.diarization.services.local_provider import LocalModelDiarizer
+            if self.config.local_model.backend == "nemo_native":
+                from dsp.diarization.adapters.nemo_native_backend import NemoNativeSpeakerBackend
+                return LocalModelDiarizer(NemoNativeSpeakerBackend(self.config.local_model.native))
+            from dsp.diarization.adapters.sherpa_backend import SherpaSpeakerBackend
             return LocalModelDiarizer(SherpaSpeakerBackend(self.config.local_model))
         return SingleSpeakerDiarizer()
 

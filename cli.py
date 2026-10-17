@@ -15,7 +15,7 @@ import os
 import sys
 import uuid
 import json
-from dataclasses import replace
+from dataclasses import asdict, replace
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -102,15 +102,19 @@ def cmd_ingest(args: argparse.Namespace) -> None:
     print()
 
     # Step 1: Segmentation
-    print("[1/4] Segmenting audio into speech clips with Voice Activity Detection (VAD)...")
+    print("[1/4] Normalizing audio and constructing the speaker timeline...")
     values = yaml.safe_load(Path(config_path).read_text(encoding="utf-8"))
     dsp_config = DSPConfig.from_mapping(values.get("dsp", {}))
     dsp_config = replace(dsp_config, random_audio_provider=args.dsp_provider or dsp_config.random_audio_provider,
-                         local_model=replace(dsp_config.local_model, num_speakers=args.num_speakers))
+                         local_model=replace(dsp_config.local_model, num_speakers=args.num_speakers,
+                                             backend=args.dsp_backend or dsp_config.local_model.backend))
     dsp_result = DSPPipeline(dsp_config).process_audio_file(audio_path, "data/dsp_sessions", session_id)
     manifest = dsp_result.payload.to_dict()
     (Path("data/dsp_sessions") / session_id / "payload.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    (Path("data/dsp_sessions") / session_id / "dsp_config.json").write_text(json.dumps(asdict(dsp_config), indent=2), encoding="utf-8")
     print(f"[+] {len(dsp_result.payload.segments)} clips; {len({s.preliminary_speaker_id for s in dsp_result.payload.segments})} anonymous speaker labels ({dsp_config.random_audio_provider}).")
+    if dsp_config.random_audio_provider == "local_model":
+        print(f"[*] Local diarization backend: {dsp_config.local_model.backend}; VAD is diagnostic, not a hard speech gate.")
 
     # Step 2: Initialize Orchestrator with SQLite storage
     print("[2/4] Initializing AI Layer pipeline...")
@@ -376,6 +380,7 @@ def main() -> None:
     p_ingest.add_argument("--session-id", help="Explicit session ID")
     p_ingest.add_argument("--mode", choices=["mock", "openai", "gemini"], help="Override provider mode")
     p_ingest.add_argument("--dsp-provider", choices=["local_model", "single_speaker", "mock"], help="Acoustic speaker provider; local_model recognizes voice groups")
+    p_ingest.add_argument("--dsp-backend", choices=["sherpa", "nemo_native"], help="Optional local neural runtime; native models must be installed explicitly")
     p_ingest.add_argument("--num-speakers", type=int, default=-1, help="Known count, or -1 for automatic clustering")
     p_ingest.set_defaults(func=cmd_ingest)
 

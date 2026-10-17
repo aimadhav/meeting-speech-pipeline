@@ -45,6 +45,8 @@ venv.bak/
 *.ogg
 *.aac
 *.opus
+*.mp4
+*.webm
 /data/
 /datasets/
 /recordings/
@@ -59,6 +61,7 @@ venv.bak/
 *.onnx
 *.safetensors
 *.ckpt
+*.gguf
 /models/
 /checkpoints/
 /weights/
@@ -96,3 +99,7 @@ htmlcov/
 # OS Specific
 .DS_Store
 Thumbs.db
+
+# Operator-specific paths and the explainer explicitly kept local
+/configs/*.local.json
+/Documentation/DSP/02_DSP_Complete_Pipeline_Explainer.md
