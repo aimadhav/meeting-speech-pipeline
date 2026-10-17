@@ -103,3 +103,9 @@ Thumbs.db
 # Operator-specific paths and the explainer explicitly kept local
 /configs/*.local.json
 /Documentation/DSP/02_DSP_Complete_Pipeline_Explainer.md
+
+# Explicitly shared podcast demo only; other recordings remain ignored
+!/demos/podcast-57min/audio.mp3
+!/demos/podcast-57min/examples/**/mixture.wav
+!/demos/podcast-57min/examples/**/track-1.wav
+!/demos/podcast-57min/examples/**/track-2.wav

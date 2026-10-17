@@ -1,0 +1,139 @@
+{
+  "schema_version": 1,
+  "filename": "57 Minutes of Business Tactics & Lessons l Podcast With Friends Ep. 15.mp3",
+  "source_sha256": "287c1cf699f7f739a961c8907bc060586161a224e6c956cee363f344090bf067",
+  "full_recording": {
+    "duration_seconds": 3438.619875,
+    "raw_word_tokens": 11552,
+    "recovery_state": "historical_before_shared_peak_gain_fix_not_rerun",
+    "default_view": "nemo_native",
+    "variants": [
+      {
+        "id": "sherpa",
+        "turns": 776,
+        "estimated_voice_groups": 69
+      },
+      {
+        "id": "nemo_native",
+        "turns": 626,
+        "estimated_voice_groups": 5
+      },
+      {
+        "id": "overlap_recovery",
+        "turns": 630,
+        "estimated_voice_groups": 5
+      }
+    ],
+    "historical_recovery": {
+      "windows": 470,
+      "accepted": 2,
+      "rejected": 38,
+      "skipped": 430,
+      "failed": 0
+    }
+  },
+  "gain_comparison": [
+    {
+      "gain_mode": "raw",
+      "context_seconds": 1,
+      "confirmed_overlaps_tested": 3,
+      "confirmed_overlaps_accepted": 0,
+      "negative_controls_tested": 9,
+      "negative_controls_incorrectly_accepted": 2,
+      "failed_runs": 0
+    },
+    {
+      "gain_mode": "shared_peak",
+      "context_seconds": 1.0,
+      "confirmed_overlaps_tested": 3,
+      "confirmed_overlaps_accepted": 2,
+      "negative_controls_tested": 9,
+      "negative_controls_incorrectly_accepted": 1,
+      "failed_runs": 0
+    },
+    {
+      "gain_mode": "shared_peak",
+      "context_seconds": 3.0,
+      "confirmed_overlaps_tested": 3,
+      "confirmed_overlaps_accepted": 2,
+      "negative_controls_tested": 0,
+      "negative_controls_incorrectly_accepted": 0,
+      "failed_runs": 0
+    }
+  ],
+  "examples": [
+    {
+      "id": "overlap_0171",
+      "source_job_id": "ca8ed1db83884e36ab52db0498218a1c",
+      "start": 1283.471,
+      "end": 1284.911,
+      "crop_start": 1282.471,
+      "crop_end": 1284.911,
+      "context_seconds": 1.0,
+      "status": "accepted",
+      "reason": "quality_gates_passed_not_human_verified",
+      "gain_mode": "shared_peak",
+      "tracks": [
+        {
+          "index": 0,
+          "text": "totally cool with",
+          "assigned_speaker": "SPEAKER_02"
+        },
+        {
+          "index": 1,
+          "text": "Oh yeah. It is the fucking...",
+          "assigned_speaker": "SPEAKER_00"
+        }
+      ]
+    },
+    {
+      "id": "overlap_0285",
+      "source_job_id": "a07b5003b2f14ef581f2526e4d183ebb",
+      "start": 2372.881,
+      "end": 2375.199,
+      "crop_start": 2371.881,
+      "crop_end": 2376.199,
+      "context_seconds": 1.0,
+      "status": "rejected",
+      "reason": "low_recognition_confidence",
+      "gain_mode": "shared_peak",
+      "tracks": [
+        {
+          "index": 0,
+          "text": "really look it. You know what I'm saying?",
+          "assigned_speaker": null
+        },
+        {
+          "index": 1,
+          "text": "no, no, I know it's",
+          "assigned_speaker": null
+        }
+      ]
+    },
+    {
+      "id": "overlap_0446",
+      "source_job_id": "2f14a825806a4bbf9e6f766355b9a1e2",
+      "start": 3294.491,
+      "end": 3295.949,
+      "crop_start": 3293.491,
+      "crop_end": 3296.949,
+      "context_seconds": 1.0,
+      "status": "accepted",
+      "reason": "quality_gates_passed_not_human_verified",
+      "gain_mode": "shared_peak",
+      "tracks": [
+        {
+          "index": 0,
+          "text": "Yeah,",
+          "assigned_speaker": "SPEAKER_03"
+        },
+        {
+          "index": 1,
+          "text": "aspire to be",
+          "assigned_speaker": "SPEAKER_00"
+        }
+      ]
+    }
+  ],
+  "limitations": "Gate acceptance is not word accuracy. Unknown full-recording recall. Cross-track leakage remains. No live processing."
+}

@@ -1,0 +1,10 @@
+{
+  "recording_directory": "data/listening-room/uploads/287c1cf699f7f739a961c8907bc06058/result",
+  "feedback_directory": "data/overlap-lab/feedback-evaluation/287c1cf699f7f739a961c8907bc06058/revision_14",
+  "output_directory": "demos/podcast-57min",
+  "examples": [
+    {"clip_id": "overlap_0171", "job_id": "ca8ed1db83884e36ab52db0498218a1c"},
+    {"clip_id": "overlap_0285", "job_id": "a07b5003b2f14ef581f2526e4d183ebb"},
+    {"clip_id": "overlap_0446", "job_id": "2f14a825806a4bbf9e6f766355b9a1e2"}
+  ]
+}

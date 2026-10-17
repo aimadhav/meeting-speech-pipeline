@@ -4,6 +4,7 @@
   const $=id=>document.getElementById(id);
   let documentData;
   try{documentData=JSON.parse($('recording-data').textContent);}catch{return;}
+  if(documentData.read_only===true)return;
   const dialog=$('upload-dialog'),input=$('recording-file'),submit=$('upload-submit');
   let policy=null,busy=false,job=null,pollTimer=null;
   const error=message=>{$('upload-error').textContent=message;$('upload-error').hidden=false;};

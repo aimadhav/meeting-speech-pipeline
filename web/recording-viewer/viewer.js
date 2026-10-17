@@ -6,10 +6,17 @@
   try { data = JSON.parse($('recording-data').textContent); }
   catch { $('filename').textContent = 'This is the page template. Process a recording to generate the complete listening room.'; return; }
   const audio = $('audio');
+  const readOnly = data.read_only === true;
+  if(readOnly){
+    $('new-recording').hidden=true;
+    const badge=document.querySelector('.private');if(badge)badge.textContent='Read-only shared demo';
+    const report=document.createElement('a');report.className='button';report.textContent='Results & overlap examples ↗';report.href='examples.html';
+    document.querySelector('.masthead-actions')?.prepend(report);
+  }
   const labLink=document.createElement('a');labLink.className='button';labLink.textContent='Overlap lab ↗';
   const recordingId=location.pathname.match(/\/recordings\/([a-f0-9]{32})\//)?.[1]||'current';
-  if(location.protocol==='http:'||location.protocol==='https:'){labLink.href=`/lab/?recording=${recordingId}`;document.querySelector('.masthead-actions')?.prepend(labLink);}
-  else {try{const app=new URL(data.local_app_url);if(app.protocol==='http:'&&['localhost','127.0.0.1'].includes(app.hostname)){labLink.href=new URL(`/lab/?recording=${recordingId}`,app).href;document.querySelector('.masthead-actions')?.prepend(labLink);}}catch{}}
+  if(!readOnly&&(location.protocol==='http:'||location.protocol==='https:')){labLink.href=`/lab/?recording=${recordingId}`;document.querySelector('.masthead-actions')?.prepend(labLink);}
+  else if(!readOnly){try{const app=new URL(data.local_app_url);if(app.protocol==='http:'&&['localhost','127.0.0.1'].includes(app.hostname)){labLink.href=new URL(`/lab/?recording=${recordingId}`,app).href;document.querySelector('.masthead-actions')?.prepend(labLink);}}catch{}}
   const palette = [ ['#7a62a7','#f0ebf7'], ['#b77d53','#f7eee7'], ['#558c7a','#eaf3ef'], ['#6d8faf','#eaf0f6'], ['#b56d86','#f9ecf1'], ['#92904d','#f3f2e6'], ['#9b6caa','#f4ebf7'], ['#648b9d','#eaf1f4'], ['#998677','#f3efeb'] ];
   const state = { model: 'sherpa', speaker: null, overlaps: false, search: '', active: new Set() };
   state.model = data.default_backend && data.variants[data.default_backend] ? data.default_backend : 'sherpa';
