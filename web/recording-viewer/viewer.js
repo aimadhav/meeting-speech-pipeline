@@ -6,6 +6,11 @@
   try { data = JSON.parse($('recording-data').textContent); }
   catch { $('filename').textContent = 'This is the page template. Process a recording to generate the complete listening room.'; return; }
   const audio = $('audio');
+  const buffered = data.web_playback?.buffer_before_seek === true && typeof window.createBufferedPlayback === 'function';
+  const playback = buffered ? window.createBufferedPlayback({audio, source:data.audio,
+    mimeType:data.web_playback.mime_type, timeoutMs:data.web_playback.load_timeout_seconds*1000,
+    onStatus:message=>{$('now-speaking').textContent=message;}}) : {ensure:()=>Promise.resolve()};
+  let playbackRequest = 0;
   const readOnly = data.read_only === true;
   if(readOnly){
     $('new-recording').hidden=true;
@@ -95,7 +100,13 @@
     data.waveform.forEach((level,i)=>{const h=Math.max(3,level*33),bar=document.createElementNS(ns,'rect');bar.setAttribute('x',String(i*3));bar.setAttribute('y',String((36-h)/2));bar.setAttribute('width','1.5');bar.setAttribute('height',String(h));bar.setAttribute('rx','.75');bar.setAttribute('fill','#d8d1e1');svg.append(bar);bars.push(bar);});
     $('waveform').append(svg);$('waveform').setAttribute('aria-valuemax',String(data.duration));
   }
-  function seek(seconds,play=false){audio.currentTime=Math.max(0,Math.min(seconds,Number.isFinite(audio.duration)?audio.duration:data.duration));if(play)audio.play().catch(showPlaybackError);updatePlayback();}
+  async function seek(seconds,play=false){
+    const request=++playbackRequest;
+    try{await playback.ensure();if(request!==playbackRequest)return;
+      audio.currentTime=Math.max(0,Math.min(seconds,Number.isFinite(audio.duration)?audio.duration:data.duration));
+      if(play)await audio.play();updatePlayback();
+    }catch{if(!buffered)showPlaybackError();}
+  }
   function showPlaybackError(){ $('now-speaking').textContent='Use the play button to start audio.'; }
   function updatePlayback() {
     const time=audio.currentTime||0,active=turns.filter(t=>t.start<=time&&time<t.end),ids=new Set(active.map(t=>t.id));
@@ -109,14 +120,14 @@
     const position=time/data.duration*bars.length;
     bars.forEach((bar,i)=>bar.setAttribute('fill',i<=position?'#80709e':'#d8d1e1'));
   }
-  $('filename').textContent=data.filename;$('duration-stat').textContent=fmt(data.duration);$('words-stat').textContent=data.word_count.toLocaleString();$('total').textContent=fmt(data.duration);audio.src=data.audio;
+  $('filename').textContent=data.filename;$('duration-stat').textContent=fmt(data.duration);$('words-stat').textContent=data.word_count.toLocaleString();$('total').textContent=fmt(data.duration);if(!buffered)audio.src=data.audio;
   $('model').addEventListener('change',e=>{state.model=e.target.value;selectModel();});
   $('search').addEventListener('input',e=>{state.search=e.target.value;renderTranscript();});
   $('all-voices').addEventListener('click',()=>{state.speaker=null;renderSpeakers();renderTranscript();});
   $('all-tab').addEventListener('click',()=>{state.overlaps=false;renderTranscript();});
   $('overlap-tab').addEventListener('click',()=>{state.overlaps=true;renderTranscript();});
   $('first-overlap').addEventListener('click',()=>{state.search='';$('search').value='';state.speaker=null;state.overlaps=true;renderSpeakers();renderTranscript();const group=groups.find(g=>g.overlap);if(!group)return;const rows=group.turn_ids.map(id=>byId.get(id));let start=group.start;outer:for(let i=0;i<rows.length;i++)for(let j=i+1;j<rows.length;j++)if(rows[i].speaker!==rows[j].speaker&&Math.min(rows[i].end,rows[j].end)>Math.max(rows[i].start,rows[j].start)){start=Math.max(rows[i].start,rows[j].start)+.01;break outer;}seek(start);$('transcript').querySelector('.passage')?.scrollIntoView({block:'center'});});
-  $('play').addEventListener('click',()=>audio.paused?audio.play().catch(showPlaybackError):audio.pause());
+  $('play').addEventListener('click',()=>audio.paused?seek(audio.currentTime,true):audio.pause());
   $('back').addEventListener('click',()=>seek(audio.currentTime-10));$('forward').addEventListener('click',()=>seek(audio.currentTime+10));
   audio.addEventListener('play',()=>{$('play').textContent='Ⅱ';$('play').setAttribute('aria-label','Pause recording');});
   audio.addEventListener('pause',()=>{$('play').textContent='▶';$('play').setAttribute('aria-label','Play recording');});
