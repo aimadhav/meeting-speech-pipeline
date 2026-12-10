@@ -7,6 +7,7 @@ import numpy as np
 from recording_viewer.config import RecordingViewerConfig
 from recording_viewer.exceptions import RecordingViewerError
 from recording_viewer.models import TranscriptWord
+from recording_viewer.services.recognition_quality import recognition_rejection_reasons
 
 
 class FasterWhisperTranscriber:
@@ -50,9 +51,10 @@ class FasterWhisperTranscriber:
                                            vad_filter=config.vad_filter, condition_on_previous_text=config.condition_on_previous_text)
             words: list[TranscriptWord] = []
             for segment in segments:
-                if (getattr(segment, "no_speech_prob", 0) > config.maximum_no_speech_probability
-                        or getattr(segment, "avg_logprob", 0) < config.minimum_segment_log_probability
-                        or getattr(segment, "compression_ratio", 0) > config.maximum_compression_ratio):
+                if recognition_rejection_reasons(
+                        getattr(segment, "no_speech_prob", 0),
+                        getattr(segment, "avg_logprob", 0),
+                        getattr(segment, "compression_ratio", 0), config):
                     continue
                 for word in segment.words or []:
                     if word.word.strip() and word.end > word.start >= 0:

@@ -11,6 +11,7 @@
   "maximum_no_speech_probability": 0.6,
   "minimum_segment_log_probability": -1.0,
   "maximum_compression_ratio": 2.4,
+  "no_speech_filter_mode": "conditional",
   "language": "en",
   "minimum_word_coverage": 0.5,
   "recovery_config": "configs/overlap_recovery.json",

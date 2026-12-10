@@ -34,8 +34,11 @@ class RecordingViewerConfig:
     minimum_segment_log_probability: float = -1.0
     maximum_compression_ratio: float = 2.4
     dsp_config_path: str | None = None
+    no_speech_filter_mode: str = "conditional"
 
     def __post_init__(self) -> None:
+        if self.no_speech_filter_mode not in {"conditional", "legacy_strict"}:
+            raise RecordingViewerError("Invalid no-speech filter mode")
         if self.default_backend not in {"sherpa", "nemo_native"}:
             raise RecordingViewerError("Invalid default timeline backend")
         if (not math.isfinite(self.maximum_no_speech_probability) or not 0 <= self.maximum_no_speech_probability <= 1
